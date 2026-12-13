@@ -82,6 +82,10 @@ uint32_t DistanceTick = 0;      /* 最近一次有效回波的时间戳，用于
 int flag=0;
 /* 上电冒烟自检开关：置 0 关闭自检 */
 #define CHAOX_SMOKE_TEST 0
+/* 上电原地左转测试开关（临时，给用户上车量最小转弯半径 + 验证电机能往一边转）：
+   1 = 上电后一直原地左转圈直到断电，不设超时/圈数，主循环的 CarMode 状态机不执行；
+   0 = 关闭，回到原来的五路循迹行为。量完半径请置 0 重新编译。 */
+#define CHAOX_BOOT_SPIN_TEST 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -287,6 +291,21 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
     LastKeyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);   /* 上电按实际电平初始化，避免首轮被当作按下：PE1 上电实测为低 */
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
+#if CHAOX_BOOT_SPIN_TEST
+    /* ---- 上电原地左转测试（临时）：一直左转圈，直到断电 ----
+       左轮反转 / 右轮正转、等幅 => 两轮反向，绕车体中心逆时针（左转）原地转，
+       转弯半径 ≈ 轮距/2，是最小的"原地转圈"形态。
+       先把车停住再起转（Motor_Stop 是唯一的正确停车方式），不依赖 CHAOX_SMOKE_TEST 打开。
+       量完半径把 CHAOX_BOOT_SPIN_TEST 置 0 即可回到五路循迹。 */
+    Motor_Stop();
+    HAL_Delay(200);
+    while (1)
+    {
+        LeftMotor_Back(BaseSpeed);   /* PE11/PE14 拉低 = 左轮后退 */
+        RightMotor(BaseSpeed);       /* PA5/PB11 拉高 = 右轮前进 */
+        HAL_Delay(10);               /* 10 ms 重写一次，兼作循环节奏 */
+    }
+#endif
   /* USER CODE END 2 */
 
   /* Infinite loop */
