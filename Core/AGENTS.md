@@ -23,13 +23,13 @@
 - **右轮**：TIM2_CH2 = PA1，TIM2_CH3 = PB10；方向脚 PA5、PB11。TIM2 参数同上。
 - **五路灰度**：左→右 `S0..S4 = PD3 / PD0 / PD1 / PD2 / PD4`（S1–S3 不按引脚号顺序，`PD3`/`PD4` 为 `GPIO_Input` + `GPIO_PULLUP`）；极性 = 检测到黑线为**高电平**（模块指示灯亮 = 白底），取反收在 `track.c` 内部。
 - **HC-SR04**：TRIG = PB15（主循环每 20 ms 拉高约 15 µs），回响 = PB14 → TIM15_CH1 上升沿 / CH2 下降沿输入捕获。
-- **按键**：PE1，低电平按下，下降沿切换循迹/跟随。**板上实际无按键**（PE1–PE4 均未装，PE1 实测悬空低），这条只是代码约定，详见根 `status/STATE.md` 与 `Src/AGENTS.md`。
-- **LED**：PA12，距离落在 10–15 cm 时点亮。
+- **按键**：PE1，低电平按下，下降沿切换循迹/跟随；但整段被 `#if CHAOX_KEY_ENABLE` 屏蔽（当前 `0`）——PE1 悬空，随机电平会被当成按下并切进 `MODE_FOLLOW`、刹死整车。**当前无任何路径进 `MODE_FOLLOW`**，板上也未装按键（PE1–PE4 均空，PE1 实测悬空低）。
+- **LED**：PA12。有效用途是**十字路口停车时常亮**；`Car_Control_NonBlocking()` 里 10–15 cm 点亮属死代码（该函数无人调用）。
 - **时钟**：HSI 16 MHz → PLL（M=4, N=85, R=2）→ 170 MHz。
 
 ## 模式状态机
 
-`CarMode_t`：`MODE_TRACK_FORWARD`(0) → `MODE_TURN_AROUND`(1) / `MODE_LOST_BACK`(2) / `MODE_STOP`(3)，按键切到 `MODE_FOLLOW`(4)。切换条件与计时常量写在 `Src/main.c`，改之前先看 `Src/AGENTS.md` 里的时序表。
+`CarMode_t`：`MODE_TRACK_FORWARD`(0) → `MODE_TURN_AROUND`(1) / `MODE_LOST_BACK`(2) / `MODE_STOP`(3)，`MODE_FOLLOW`(4) 因按键屏蔽**已不可达**（`case` 是死分支，留给将来）。`MODE_TRACK_FORWARD` 在 `Track_Read()` 后判 `Track_CrossFlag`（连续 3 次全黑且 `CHAOX_CROSS_STOP=1`）⇒ `Motor_Stop()` + LED 常亮 + `continue`，**永久锁死**，只能断电/复位。丢线进 `MODE_LOST_BACK` 后每轮先采样，见线即回，超时 400 ms。切换条件与计时常量写在 `Src/main.c`，改之前先看 `Src/AGENTS.md` 里的时序表。
 
 ## 编码与生成边界
 

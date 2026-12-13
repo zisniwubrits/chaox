@@ -2,37 +2,37 @@
 
 ## 当前状态
 
-四个手写模块与 CubeMX 生成文件都在，GCC 构建通过；细节见同级 `AGENTS.md`。占用 **FLASH 18652 B（text 18612 + data 40）、RAM 1896 B**（链接器口径；`size` 的 data+bss 1904 B，多算的 8 B 在 FLASH）。
+四个手写模块与 CubeMX 生成文件都在，GCC 10.3.1 构建通过；细节见同级 `AGENTS.md`。占用 **FLASH 18752 B（text 18712 + data 40）、RAM 1888 B**（链接器口径；`size` 的 data+bss 1896 B，多算 8 B 在 FLASH）。
 
-循迹**五路**、台架实测方向正确（线在左 → 左转）；`S0..S4 = PD3 / PD0 / PD1 / PD2 / PD4`（S1–S3 不按引脚号顺序），权重 `{+2,+1,0,-1,-2}`。`PD3/PD4` 已进 `chaox.ioc`（`PinsNb=27`），CubeMX 6.16 复现。
+五路循迹实测方向正确（线在左 → 左转）；`S0..S4 = PD3 / PD0 / PD1 / PD2 / PD4`，权重 `{+2,+1,0,-1,-2}`。极性「黑 → 高 1，白 → 低 0」，灯"亮" = **白**；取反只在 `Track_Read*()` 内做。`PD3/PD4` 已进 `chaox.ioc`。
 
-**极性**：模块「黑 → 高 1，白 → 低 0」，灯"亮" = **白**；取反只在 `Track_Read*()` 内做，返回 0 仍表示"黑"。
+**参数**：`Kp=150`、`Ki=0`、`Kd=45`；积分夹 ±50、输出夹 **±400**；`BaseSpeed=400`、`back_Speed=400`、`PWM_MAX=999`、`SPEED_SCALE_PCT=100` ⇒ 直行 `400/999` ≈ **40%**，满差速 **80% / 0%**。
 
-**参数**：`Kp=150`、`Ki=0`、`Kd=45`（非 `static`，但无 `extern`，外部改不了）；积分夹 ±50、输出夹 **±400**；`BaseSpeed=400`、`back_Speed=200`、`PWM_MAX=999`、`SPEED_SCALE_PCT=100` ⇒ 直行 `400/999` ≈ **40%**，满差速 **80% / 0%**。
+**起转门槛**：实测占空比 **<40% 电机不转**（24% 时轮子完全不动），故后退也取 400；原地左转半径实测 **17 cm**（轮距约 25 cm，理论下限 12.5 cm，差在圆心偏右后轮、四轮抓地不均，不再优化）。
+
+**新行为**：`MODE_LOST_BACK` 每轮先 `Track_Read()`，见线立即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹，超时 **400 ms**；后退修正 `400/650`、`650/400`、`400/400`。十字路口：全黑连续 3 次置 `Track_CrossFlag`，`CHAOX_CROSS_STOP=1` 下 `Motor_Stop()`+LED 常亮+`continue` **永久锁死**。按键段 `CHAOX_KEY_ENABLE=0` 整段屏蔽，**无路径进 `MODE_FOLLOW`**。
 
 ## 已知问题
 
-- **上电即驱动（未修，已知接受）**：`CarMode` 初值 `MODE_TRACK_FORWARD`（`main.c:42`）、唯一 `Motor_Stop()` 在 `CHAOX_SMOKE_TEST`（=0）内、`CCR` 初值 0（低有效 = 满通）⇒ 复位后第一轮即约 40% 前进，无启动闸门。处置：用户有实体电源开关可控制上电，暂不改固件。
-- `PID.c:25-29` 限幅 `if` 缩进不一致触发 `-Wmisleading-indentation`；行为正确，纯格式。
-- PID 无固定采样周期（`last_error`/`integral` 静态量、无 dt），`Ki=0` 才无明显副作用。
-- `Track_Read()` 任一路未稳定即整轮静默 `return`，`Track_Error` / `Lost_Flag` 保持旧值，主循环无法判断"本周期没采到"；`Track_Filter()` 三态返回靠调用方区分语义，易误用。
-- **两个超时默认关闭**：`CHAOX_RUN_TIMEOUT_MS` / `CHAOX_TURN_TIMEOUT_MS` 都是 `0u`（`main.c:86/88`），「60 s 停机」「30 s 掉头」均失效，**别当安全网依赖**；`StartTick` 已在 `main.c:289` 赋值。
-- `MODE_LOST_BACK`（全白丢线、后退约 300 ms）不调用 `Track_Read()`，`Track_Error` 冻结。
-- `Car_Control_NonBlocking()` 从未被调用（`--gc-sections` 已删）⇒ 避障整链不工作；`MODE_FOLLOW` 已按 `DISTANCE_STALE_MS=300` 过期即停。
-- 满差速内侧 0%，1 kHz 即停转；线宽 1.5–1.8 cm、间距 <1 cm ⇒ 常 2–3 路压黑、`err` 常 ±4；`Kp=150` 下极易打满 ±400。
-- `LastDirection` 由 err 符号推导（<0→-1、>0→+1），`MODE_LOST_BACK` 据此选后退方向；与「err>0 = 线在左」对齐尚未实测。
-- `main.c` 仍有 **95 处历史 U+FFFD**（12 行注释，原始字不可还原），见到可顺手补正。
+- **上电即驱动（未修，已知接受）**：`CarMode` 初值 `MODE_TRACK_FORWARD`（`main.c:42`）、唯一 `Motor_Stop()` 在 `CHAOX_SMOKE_TEST`（=0）内、`CCR` 初值 0（低有效 = 满通）⇒ 复位后第一轮即约 40% 前进，无启动闸门。
+- **右轮后退未单独实测**：`RightMotor_Back()` 按左轮结论对称改成 `PWM_MAX - pwm`，只验证过左轮。
+- 路口锁死是**有意死锁**：无复位按键，只能断电；倒车期间已 `Track_ClearCrossFlag()` 防误检，但正常循迹压宽线仍可能误判。
+- `PID.c:25-29` 限幅 `if` 缩进触发 `-Wmisleading-indentation`（纯格式）；PID 无固定采样周期。
+- `Track_Read()` 任一路未稳定即整轮静默 `return`，`Track_Error`/`Lost_Flag` 保持旧值，主循环不知道"本周期没采到"。
+- 两个超时默认关闭：`CHAOX_RUN_TIMEOUT_MS`/`CHAOX_TURN_TIMEOUT_MS` 均 `0u`（`main.c:108/110`），别当安全网。
+- `Car_Control_NonBlocking()` 从未被调用 ⇒ 避障整链不工作。
+- `LastDirection` 符号与「err>0 = 线在左」对齐尚未实测；`main.c` 残留 95 处 U+FFFD（12 行）。
 
 ## 下一步
 
-- `Track_Read()` 加"本周期有效"返回码，替代静默 `return`；`MODE_STOP` / `MODE_LOST_BACK` 期间是否补采样看丢线回退策略再定。
-- 确认两个超时是否重新启用（属时序约定，**改前先问人**）；`Car_Control_NonBlocking()` 接进主循环或删。
+- `Track_Read()` 加"本周期有效"返回码，替代静默 `return`。
+- 右轮后退单独上车确认；`CHAOX_BOOT_SPIN_TEST`/`CHAOX_LEFT_TEST` 排查完保持 0。
+- 确认两个超时是否重新启用、`Car_Control_NonBlocking()` 接回或删（**先问人**）。
 - 实测 0% 内侧起步与线宽匹配，再定降 `Kp`、加死区或改 PWM 频率。
-- 调参要可复现，把 `PID_Calc` 改成带 `dt` 的定周期调用。
 
 ## 最近更新
 
-- 2026-12-14 **事实回填**：「上电即驱动」写回已知问题（源码未修）；占用数字改用链接器口径。
-- 2026-12-14 **文档对齐源码**：参数改 `Kp=150`/±400/`SPEED_SCALE_PCT=100`，差速占空比重算 40% / 80% / 0%；删已修的 `StartTick`、「无过期判据」旧结论。
-- 2026-12-14 **编码治理**：`Core/Src/*.c`、`Core/Inc/*.h` 由 GBK/混合编码迁为 UTF-8（无 BOM、CRLF），实改 3 文件；占用不变。
-- 2026-12-14 五路循迹上线实测方向正确，修极性（取反收进 `Track_Read*()`）；`PD3/PD4` 进 `chaox.ioc` 并用 CubeMX 6.16 复现。
+- 2026-12-14 同步路口停车、丢线 400 ms、按键屏蔽、40% 起转门槛与 18752/1888 占用。
+- 2026-12-14 **事实回填**：「上电即驱动」写回已知问题；占用改用链接器口径。
+- 2026-12-14 **文档对齐源码**：参数改 `Kp=150`/±400/`SPEED_SCALE_PCT=100`。
+- 2026-12-14 **编码治理**：`Core/Src`、`Core/Inc` 全量迁 UTF-8（无 BOM、CRLF）。

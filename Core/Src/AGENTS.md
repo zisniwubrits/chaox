@@ -8,7 +8,7 @@
 
 1. `HC_SR04_NonBlocking()`：每 20 ms 给 PB15 一个约 15 µs 的 TRIG 脉冲。
 2. `PID_Calc(Track_Error)`：每轮都算，不判 `Track_Error` 是否更新。
-3. 读 PE1 按键下降沿：翻转 `FollowFlag`，在 `MODE_FOLLOW` 与 `MODE_TRACK_FORWARD` 之间切。
+3. 按键处理整段被 `#if CHAOX_KEY_ENABLE` 包住（`main.c:80` 当前 **0**）：板上 PE1 悬空，随机电平会被当成按下、切进 `MODE_FOLLOW` 并 `Motor_Stop()` 刹死整车，故禁用。**现在没有任何代码路径能进 `MODE_FOLLOW`**，`case MODE_FOLLOW` 是死分支，留给将来焊上按键。
 4. 停机保护 `CHAOX_RUN_TIMEOUT_MS`：**默认 `0u` = 关闭**；非 0 时才按 `HAL_GetTick()-StartTick` 判超时，且 `flag==1`（按键按过一次）后永久失效。
 5. `switch(CarMode)` 执行当前模式。
 
@@ -22,15 +22,22 @@
 | 掉头结束判定 | 中间传感器连续 3 次压线，且已过 500 ms | `FindLineCnt` |
 | 掉头防卡死 | 5 s 超时后强制回循迹 | `ModeTick` |
 | 掉头停车缓冲 | `HAL_Delay(80)`，阻塞 | `MODE_TURN_AROUND` |
-| 丢线 → 后退修正 | `Lost_Flag==1`，后退 300 ms 后回循迹 | `Mode_Back_Tick` |
+| 丢线 → 后退修正 | `Lost_Flag==1`；每轮先 `Track_Read()`，见线即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹；否则后退到 **400 ms** 超时（同样 40 ms 刹车） | `Mode_Back_Tick` |
+| 十字路口停车（锁死） | 连续 3 次全黑置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `Motor_Stop()`+LED 常亮+`continue`，只能断电/复位 | `MODE_TRACK_FORWARD` |
 | 整机停机 | `CHAOX_RUN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时上电后超时 | `StartTick` |
-| 跟随档位 | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
+| 跟随档位（当前不可达） | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
 
-> ⚠️ **两个超时现在都编译期关闭**：`CHAOX_RUN_TIMEOUT_MS`、`CHAOX_TURN_TIMEOUT_MS` 均为 `0u`（`main.c:86/88`），判据外面都套了 `!= 0u &&`，所以「上电 60 s 停机」「30 s 强制掉头」都不再生效。`StartTick` 已在 `main.c:289` 赋值，不再是恒 0。**别把它们当安全网依赖**：没有任何自动停机兜底；若重新打开 `CHAOX_RUN_TIMEOUT_MS`，`MODE_STOP` 分支不调用 `Track_Read()` 且板上 PE1–PE4 无按键，进得去出不来。细节见 `status/STATE.md`。
+> ⚠️ **两个超时现在都编译期关闭**：`CHAOX_RUN_TIMEOUT_MS`、`CHAOX_TURN_TIMEOUT_MS` 均为 `0u`（`main.c:108/110`），判据外面都套了 `!= 0u &&`，所以「上电 60 s 停机」「30 s 强制掉头」都不再生效。`StartTick` 已在 `main.c:341` 赋值，不再是恒 0。**别把它们当安全网依赖**：没有任何自动停机兜底；若重新打开 `CHAOX_RUN_TIMEOUT_MS`，`MODE_STOP` 分支不调用 `Track_Read()` 且板上 PE1–PE4 无按键，进得去出不来。细节见 `status/STATE.md`。
+
+### 临时测试开关（排查完必须置回 0）
+
+- `CHAOX_BOOT_SPIN_TEST`（`main.c:103`，当前 `0`）：上电后 `LeftMotor_Back(BaseSpeed)` + `RightMotor(BaseSpeed)` 等幅原地左转，无限循环；用来量转弯半径，实测 **17 cm**（轮距约 25 cm，理论下限 12.5 cm，差在圆心偏右后轮、四轮抓地不均，不再优化）。
+- `CHAOX_LEFT_TEST`（`main.c:99`，当前 `0`）：右轮全程 `Motor_Stop()` 刹车，左轮按 `kLeftTest[]` 的 7 组 `(PE11, PE14, TIM1 CCR)` 逐条试，LED 闪 N 下 = 第 N 步；用来查左轮转向/抱死。车要架起来。
+- `CHAOX_CROSS_STOP`（`main.c:106`，当前 `1`）：十字路口停车总开关，置 0 只忽略路口、继续循迹。
 
 ### 全局量约定
 
-`BaseSpeed`(400)、`back_Speed`(200)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
+`BaseSpeed`(400)、`back_Speed`(400，即 40% 起转门槛)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
 
 `Car_Control_NonBlocking()` 目前无人调用，改避障逻辑前先确认这一点。
 
@@ -49,6 +56,7 @@
 - 误差：`err = round(WeightSum / BlackCnt * 4)`（权重用上表），再夹到 ±12。`err > 0` 表示黑线偏**左**、该向**左**转：`main.c` 写 `LeftMotor(BaseSpeed - pid)` / `RightMotor(BaseSpeed + pid)`，左慢右快即左转。
 - 特例：只剩 S0 单路黑 ⇒ `err = +12`；只剩 S4 单路黑 ⇒ `err = -12`。
 - 全白（`BlackCnt==0`）与五路全黑（横线/宽线）都**沿用上一次 `Track_Error`** 并提前 `return`；全白时 `LostCnt` 累加，连续 3 次置 `Lost_Flag = 1`，任何有效组合清零。
+- **十字路口**：全黑帧连续累加 `Track_CrossCnt`，达 `TRACK_CROSS_CNT=3` 置 `Track_CrossFlag=1` 并锁存；**全白帧与正常帧都把计数清零**（否则相隔很远的两次孤立全黑也能凑满）。唯一清除入口是 `Track_ClearCrossFlag()`，`MODE_LOST_BACK` 采样后调用它丢弃倒车期间的误检。
 - `MiddleSensor`：中间 S2 压线 = 0、白底 = 1（全白/全黑按 1 处理），掉头判定用它。
 - `Track_ReadMiddleSensor()` 是另一份直接读 PD1 的实现（内部已取反），主流程没调用它。
 - `LastDirection` 由 err 符号推导（`err<0 → -1`、`err>0 → +1`），`MODE_LOST_BACK` 用它的符号选后退修正方向；这套符号与「`err>0` = 线在左」是否真正对齐**尚未实测**，改丢线回退前先确认。
@@ -58,8 +66,9 @@
 
 - `PWM_MAX 999`，比较值写成 `PWM_MAX - pwm`（驱动是低有效），pwm 入参先夹到 0..999。
 - **全局调速**：`SPEED_SCALE_PCT`（当前 `100`，即不缩放）在夹限幅之后统一乘，四个函数（`LeftMotor`/`RightMotor`/`LeftMotor_Back`/`RightMotor_Back`）共用。只改这一个数即整车等比调速：当前 100% ⇒ 直行 `BaseSpeed=400` → `400/999` ≈ **40% 占空比**，满差速 `400±400` → **80% / 0%**。注意内侧 0% 在 1 kHz 下等于停转，满差速时转弯内侧轮不转。
-- `LeftMotor`：PE11/PE14 置高 + TIM1_CH1/CH3；`LeftMotor_Back`：两脚置低，比较值直接写 `pwm`。
-- `RightMotor` / `RightMotor_Back`：PA5/PB11 + TIM2_CH2/CH3，逻辑同上。
+- **起转门槛**：实测占空比 <40%（`pwm < 400`）电机不转，24% 时轮子完全不动；后退修正一律取 400/650，别再往下调。
+- `LeftMotor`：PE11/PE14 置高，比较值 `PWM_MAX - pwm`；`RightMotor`：PA5/PB11 置高，比较值同为 `PWM_MAX - pwm`（TIM2_CH2/CH3）。
+- `LeftMotor_Back` / `RightMotor_Back`：方向脚置低，比较值同样写 `PWM_MAX - pwm` —— 漏掉这次反相时 40% 会直接抱死，已修。**右轮后退未单独实测**，按左轮结论对称改。
 - `Motor_Stop()` **先把四个方向脚置高（`H:H` 刹车）再把四通道写 `PWM_MAX`**，等价于 `LeftMotor(0)+RightMotor(0)`。顺序不能反、方向脚不能省：只压 CCR 而不复位方向脚时，"后退之后调用 `Motor_Stop()`"会变成 `L:H` = **反向满速恒通**，等于没停（这是修过的真实缺陷）。
 - 加减速、斜率限制目前没有，别在调用方假装它有。
 
