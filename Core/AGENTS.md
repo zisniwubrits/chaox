@@ -12,7 +12,7 @@
 | `Src/stm32g4xx_hal_msp.c` | 外设底层引脚/时钟 | 是，只改 USER CODE 区 |
 | `Src/system_stm32g4xx.c` | 系统时钟变量 | 是，只改 USER CODE 区 |
 | `Src/motor.c` | 左右轮 PWM 与方向控制 | 否，手写 |
-| `Src/track.c` | 三路灰度采样、滤波、误差计算 | 否，手写 |
+| `Src/track.c` | 五路灰度采样、滤波、误差计算 | 否，手写 |
 | `Src/PID.c` | 循迹 PID | 否，手写 |
 | `Src/sysmem.c` / `Src/syscalls.c` | GCC/newlib 的 `_sbrk` 与系统调用桩 | 是，勿删（链接需要） |
 | `Inc/*` | 头文件 | 见 `Inc/AGENTS.md` |
@@ -21,7 +21,7 @@
 
 - **左轮**：TIM1_CH1 = PE9，TIM1_CH3 = PE13；方向脚 PE11、PE14。TIM1 预分频 169、周期 999 → PWM 1 kHz。
 - **右轮**：TIM2_CH2 = PA1，TIM2_CH3 = PB10；方向脚 PA5、PB11。TIM2 参数同上。
-- **三路灰度**：GPIOD 的 PIN0（左）/ PIN1（中）/ PIN2（右），**高电平 = 黑线**。
+- **五路灰度**：左→右 `S0..S4 = PD3 / PD0 / PD1 / PD2 / PD4`（S1–S3 不按引脚号顺序，`PD3`/`PD4` 为 `GPIO_Input` + `GPIO_PULLUP`）；极性 = 检测到黑线为**高电平**（模块指示灯亮 = 白底），取反收在 `track.c` 内部。
 - **HC-SR04**：TRIG = PB15（主循环每 20 ms 拉高约 15 µs），回响 = PB14 → TIM15_CH1 上升沿 / CH2 下降沿输入捕获。
 - **按键**：PE1，低电平按下，下降沿切换循迹/跟随。
 - **LED**：PA12，距离落在 10–15 cm 时点亮。
@@ -33,6 +33,6 @@
 
 ## 编码与生成边界
 
-- 所有 `.c`/`.h` 是 **GBK**，新文件也用 GBK 保存。
+- 所有 `.c`/`.h` 统一 **UTF-8（无 BOM）、CRLF**，新文件也用 UTF-8 保存（2026-12-14 已从 GBK 全量迁移）。
 - CubeMX 生成的 `.c` 只改 `USER CODE` 区；手写模块（motor/track/PID）随意改。
 - 新增模块的 `.c` 要同时加进根 `CMakeLists.txt` 的 `target_sources`；头文件放 `Inc/`，已在 include 路径里。

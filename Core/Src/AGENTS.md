@@ -9,7 +9,7 @@
 1. `HC_SR04_NonBlocking()`：每 20 ms 给 PB15 一个约 15 µs 的 TRIG 脉冲。
 2. `PID_Calc(Track_Error)`：每轮都算，不判 `Track_Error` 是否更新。
 3. 读 PE1 按键下降沿：翻转 `FollowFlag`，在 `MODE_FOLLOW` 与 `MODE_TRACK_FORWARD` 之间切。
-4. 60 s 停机保护：`flag==1` 时永久失效（按键按过一次就关掉）。
+4. 停机保护 `CHAOX_RUN_TIMEOUT_MS`：**默认 `0u` = 关闭**；非 0 时才按 `HAL_GetTick()-StartTick` 判超时，且 `flag==1`（按键按过一次）后永久失效。
 5. `switch(CarMode)` 执行当前模式。
 
 `HAL_TIM_IC_CaptureCallback`（同文件）只处理 TIM15：CH1 记上升沿，CH2 记下降沿，`distance = pulse_width / 58.0f`（cm）。
@@ -18,13 +18,15 @@
 
 | 行为 | 常量 / 条件 | 位置 |
 |---|---|---|
-| 正常循迹 → 掉头 | 运行满 30 s | `ModeTick` |
+| 正常循迹 → 掉头 | `CHAOX_TURN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时超时强制掉头 | `ModeTick` |
 | 掉头结束判定 | 中间传感器连续 3 次压线，且已过 500 ms | `FindLineCnt` |
 | 掉头防卡死 | 5 s 超时后强制回循迹 | `ModeTick` |
 | 掉头停车缓冲 | `HAL_Delay(80)`，阻塞 | `MODE_TURN_AROUND` |
 | 丢线 → 后退修正 | `Lost_Flag==1`，后退 300 ms 后回循迹 | `Mode_Back_Tick` |
-| 整机停机 | 上电 60 s | `StartTick` |
+| 整机停机 | `CHAOX_RUN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时上电后超时 | `StartTick` |
 | 跟随档位 | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
+
+> ⚠️ **两个超时现在都编译期关闭**：`CHAOX_RUN_TIMEOUT_MS`、`CHAOX_TURN_TIMEOUT_MS` 均为 `0u`（`main.c:86/88`），判据外面都套了 `!= 0u &&`，所以「上电 60 s 停机」「30 s 强制掉头」都不再生效。`StartTick` 已在 `main.c:289` 赋值，不再是恒 0。**别把它们当安全网依赖**：没有任何自动停机兜底；若重新打开 `CHAOX_RUN_TIMEOUT_MS`，`MODE_STOP` 分支不调用 `Track_Read()` 且板上 PE1–PE4 无按键，进得去出不来。细节见 `status/STATE.md`。
 
 ### 全局量约定
 
@@ -32,29 +34,39 @@
 
 `Car_Control_NonBlocking()` 目前无人调用，改避障逻辑前先确认这一点。
 
-## track.c — 三路灰度与误差
+## track.c — 五路灰度与误差
 
-- 采样 `GPIOD` PIN0/PIN1/PIN2，**高电平 = 黑线**，低电平 = 白底。
-- `ReadFilter()` 用 3 位历史窗口去抖：全 0 返回 0（白），全 1 返回 1（黑），过渡态返回 2 → 本次不做判断、直接返回。
-- `Track_Error` 取值：`-12`（仅左传感器压线）、`-4`（左+中）、`0`（中）、`+4`（中+右）、`+12`（仅右）。负误差 = 线在左。
-- 全黑（三个都 1）：沿用上次的 `Track_Error`，不更新 `Last_Error` 以外的东西。
-- 全白：`LostCnt` 累加，连续 3 次置 `Lost_Flag = 1`；任何有效组合都会清零。
-- `LastDirection`（-1 左 / +1 右）供 `MODE_LOST_BACK` 决定后退时往哪边修正。
-- `MiddleSensor` 是"中间传感器是否压线"的镜像（压线 = 0），掉头判定用它。
-- `Track_ReadMiddleSensor()` 是另一份直接读 PIN1 的实现，主流程没用它。
+五路**按物理位置**排列（不是按引脚号），中间 S1–S3 故意乱序接，最容易接错：
+
+| 位置 | 左1 S0 | 左2 S1 | 中间 S2 | 右2 S3 | 右1 S4 |
+|---|---|---|---|---|---|
+| 引脚 | PD3 | PD0 | PD1 | PD2 | PD4 |
+| 权重 | +2 | +1 | 0 | -1 | -2 |
+
+- **极性**：探头检测到**黑线输出高电平 1**，白底输出**低电平 0**；模块指示灯"亮" = 检测到**白**。之前按"黑 = 低电平 0"写的逻辑整条反了，车会往错误方向打轮。
+- 取反只做在 `Track_ReadRaw()` 与 `Track_ReadMiddleSensor()` 内部：**`Track_ReadRaw()` 返回值 0 一律表示"该路检测到黑"**。下游（滤波、权重、±12 特例、丢线判据、`MiddleSensor`）全部按 0=黑 写，不要在各处再取反一次。
+- `Track_Filter()` 每路维护 8 位历史（初值 `0xFF` = 稳定白）：`0x00` 返回 0（稳定黑）、`0xFF` 返回 1（稳定白）、其余返回 2（未稳定）。任一路未稳定 → 本轮整轮 `return`，不更新任何状态。
+- 误差：`err = round(WeightSum / BlackCnt * 4)`（权重用上表），再夹到 ±12。`err > 0` 表示黑线偏**左**、该向**左**转：`main.c` 写 `LeftMotor(BaseSpeed - pid)` / `RightMotor(BaseSpeed + pid)`，左慢右快即左转。
+- 特例：只剩 S0 单路黑 ⇒ `err = +12`；只剩 S4 单路黑 ⇒ `err = -12`。
+- 全白（`BlackCnt==0`）与五路全黑（横线/宽线）都**沿用上一次 `Track_Error`** 并提前 `return`；全白时 `LostCnt` 累加，连续 3 次置 `Lost_Flag = 1`，任何有效组合清零。
+- `MiddleSensor`：中间 S2 压线 = 0、白底 = 1（全白/全黑按 1 处理），掉头判定用它。
+- `Track_ReadMiddleSensor()` 是另一份直接读 PD1 的实现（内部已取反），主流程没调用它。
+- `LastDirection` 由 err 符号推导（`err<0 → -1`、`err>0 → +1`），`MODE_LOST_BACK` 用它的符号选后退修正方向；这套符号与「`err>0` = 线在左」是否真正对齐**尚未实测**，改丢线回退前先确认。
+- 胶带宽 1.5–1.8 cm、五路间距 < 1 cm → **"恰好一路压线"物理上很难做到**，正常工况是 2–3 路同时压黑，`err` 多在 ±4（个别相邻组合 ±6）；配 `Kp=150`，`|err|>=3` 就可能打满 ±400 限幅（`150×4=600` 早已越界）。
 
 ## motor.c — 电机输出
 
 - `PWM_MAX 999`，比较值写成 `PWM_MAX - pwm`（驱动是低有效），pwm 入参先夹到 0..999。
+- **全局调速**：`SPEED_SCALE_PCT`（当前 `100`，即不缩放）在夹限幅之后统一乘，四个函数（`LeftMotor`/`RightMotor`/`LeftMotor_Back`/`RightMotor_Back`）共用。只改这一个数即整车等比调速：当前 100% ⇒ 直行 `BaseSpeed=400` → `400/999` ≈ **40% 占空比**，满差速 `400±400` → **80% / 0%**。注意内侧 0% 在 1 kHz 下等于停转，满差速时转弯内侧轮不转。
 - `LeftMotor`：PE11/PE14 置高 + TIM1_CH1/CH3；`LeftMotor_Back`：两脚置低，比较值直接写 `pwm`。
 - `RightMotor` / `RightMotor_Back`：PA5/PB11 + TIM2_CH2/CH3，逻辑同上。
-- `Motor_Stop()` 把四个通道全写 `PWM_MAX`，即占空比归零；不复位方向脚。
+- `Motor_Stop()` **先把四个方向脚置高（`H:H` 刹车）再把四通道写 `PWM_MAX`**，等价于 `LeftMotor(0)+RightMotor(0)`。顺序不能反、方向脚不能省：只压 CCR 而不复位方向脚时，"后退之后调用 `Motor_Stop()`"会变成 `L:H` = **反向满速恒通**，等于没停（这是修过的真实缺陷）。
 - 加减速、斜率限制目前没有，别在调用方假装它有。
 
 ## PID.c — 循迹 PID
 
-- 参数：`Kp=80`、`Ki=0`、`Kd=45`，都是可写全局量，可在运行时改。
-- 积分夹在 ±50，输出夹在 ±250（正好对应 `BaseSpeed ± pid` 后仍在线性区）。
+- 参数：`Kp=150`、`Ki=0`、`Kd=45`，都是可写全局量，可在运行时改。
+- 积分夹在 ±50，输出夹在 **±400**（等于 `BaseSpeed`，所以满差速时一侧到 0、另一侧到 800，都在 0..999 内，不再有线性区外的截断）。
 - `last_error` / `integral` 是函数静态量，**没有 dt**：D 项按"每轮主循环"差分，采样周期随主循环耗时浮动。改控制效果前先认清这点，加固定周期采样要连调用处一起改。
 
 ## sysmem.c / syscalls.c
