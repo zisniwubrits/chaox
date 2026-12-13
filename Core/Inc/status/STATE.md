@@ -7,7 +7,7 @@
 ## 已知问题
 
 - `track.h` 里 `extern uint8_t Lost_Flag;` 重复出现两次。
-- `PID.h` 只暴露 `PID_Calc`，`Kp/Ki/Kd` 无法从外部调参，调参只能改 `PID.c`。
+- `PID.h` 只暴露 `PID_Calc`；`Kp/Ki/Kd` 在 `PID.c` 里虽为非 `static` 全局量，但头文件没有 `extern` 声明 ⇒ 无法从外部调参，只能改 `PID.c` 的初值重编。
 - `stm32g4xx_hal_conf.h` 的模块开关与 `cmake/stm32cubemx/CMakeLists.txt` 的源文件列表是两处真相，开新模块时容易只改一边。
 
 ## 下一步
