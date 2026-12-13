@@ -82,10 +82,15 @@ uint32_t DistanceTick = 0;      /* 最近一次有效回波的时间戳，用于
 int flag=0;
 /* 上电冒烟自检开关：置 0 关闭自检 */
 #define CHAOX_SMOKE_TEST 0
-/* 上电原地左转测试开关（临时，给用户上车量最小转弯半径 + 验证电机能往一边转）：
-   1 = 上电后一直原地左转圈直到断电，不设超时/圈数，主循环的 CarMode 状态机不执行；
-   0 = 关闭，回到原来的五路循迹行为。量完半径请置 0 重新编译。 */
-#define CHAOX_BOOT_SPIN_TEST 1
+/* 左轮候选状态表测试开关（**临时排查用**，排查完置 0）：
+   背景：左轮在"后退"路径上抱死不转（上电原地左转只剩右轮在动），怀疑是 PE11/PE14
+   方向电平与 TIM1 CCR 的占空比极性组合不对，导致左轮刹死或滑行而不转。
+   本开关把 7 组候选状态写进固件，上电后自动按表跑**无限循环**，用 LED 闪次数标步号，
+   用户只需断电/上电即可复测，全程不用连电脑、不用 SWD 直驱寄存器。
+   1 = 进入测试序列，一直循环到断电，主循环的 CarMode 状态机不执行；
+   0 = 关闭，回到原来的五路循迹行为。排查完请置 0 重新编译。
+   注意：测试期间只动左轮、右轮一直 Motor_Stop() 刹车，车会绕左轮蹭着走，请把车架起来。 */
+#define CHAOX_LEFT_TEST 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -191,6 +196,32 @@ void Car_Control_NonBlocking(void)
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+#if CHAOX_LEFT_TEST
+/* ---- 左轮候选状态表（临时排查用，见 CHAOX_LEFT_TEST 注释）----
+   左轮驱动事实：PE9 = TIM1_CH1(INB/PWM)、PE13 = TIM1_CH3(INB/PWM)、
+   PE11 = INA(普通 GPIO)、PE14 = INA(普通 GPIO)。TIM1 的 OCPolarity = HIGH、ARR = 999，
+   所以 CCR/1000 就是该通道的高电平占比，中间没有引脚反相。
+   pe11/pe14 是方向脚电平，ccr 同时写给 TIM1_CH1 与 TIM1_CH3。
+   步 2 = 现有 LeftMotor_Back() 的实现（怀疑抱死）；步 3 = 只把占空比反相回来，
+   若步 3 能后退就说明只需改 motor.c 里 LeftMotor_Back 的比较值极性。 */
+static const struct
+{
+    uint8_t  pe11;   /* PE11 电平：1 = SET，0 = RESET */
+    uint8_t  pe14;   /* PE14 电平：1 = SET，0 = RESET */
+    uint16_t ccr;    /* TIM1_CH1 / TIM1_CH3 的比较值，ccr/1000 = 高电平占比 */
+} kLeftTest[] =
+{
+    { 1, 1, 599 },   /* 步 1 基准：等价 LeftMotor(400)，应为前进 400 */
+    { 0, 0, 400 },   /* 步 2 现有 LeftMotor_Back(400) 的写法，怀疑抱死 */
+    { 0, 0, 599 },   /* 步 3 只把占空比反相回来（最关键的一步） */
+    { 0, 1, 599 },   /* 步 4 一低一高 */
+    { 1, 0, 599 },   /* 步 5 一高一低 */
+    { 0, 1, 400 },   /* 步 6 同步 4 但更弱 */
+    { 1, 0, 400 }    /* 步 7 同步 5 但更弱 */
+};
+#define CHAOX_LEFT_TEST_STEPS  (sizeof(kLeftTest) / sizeof(kLeftTest[0]))
+#endif
+
 /* USER CODE END 0 */
 
 /**
@@ -291,19 +322,44 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
     LastKeyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);   /* 上电按实际电平初始化，避免首轮被当作按下：PE1 上电实测为低 */
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
-#if CHAOX_BOOT_SPIN_TEST
-    /* ---- 上电原地左转测试（临时）：一直左转圈，直到断电 ----
-       左轮反转 / 右轮正转、等幅 => 两轮反向，绕车体中心逆时针（左转）原地转，
-       转弯半径 ≈ 轮距/2，是最小的"原地转圈"形态。
-       先把车停住再起转（Motor_Stop 是唯一的正确停车方式），不依赖 CHAOX_SMOKE_TEST 打开。
-       量完半径把 CHAOX_BOOT_SPIN_TEST 置 0 即可回到五路循迹。 */
+#if CHAOX_LEFT_TEST
+    /* ---- 左轮候选状态表测试（临时排查用）：无限循环，直到断电 ----
+       右轮全程保持 Motor_Stop() 的刹车态（四脚全高 + 四 CCR = 999），只动左轮，
+       所以车不会跑远，只会绕左轮蹭着走 —— 请把车架起来再上电。
+       每一步的格式：
+         1) 闪 LED 标号：亮 150 ms / 灭 250 ms，闪 n 次（n = 步号），再灭 700 ms；
+         2) 施加该步状态并保持 3000 ms，期间 LED 常灭，方便看清电机动作；
+         3) 刹车 1200 ms（Motor_Stop()），让下一次闪灯前轮子完全停住。 */
     Motor_Stop();
-    HAL_Delay(200);
+    HAL_Delay(1000);                 /* 先停 1 s，让用户知道测试开始了 */
     while (1)
     {
-        LeftMotor_Back(BaseSpeed);   /* PE11/PE14 拉低 = 左轮后退 */
-        RightMotor(BaseSpeed);       /* PA5/PB11 拉高 = 右轮前进 */
-        HAL_Delay(10);               /* 10 ms 重写一次，兼作循环节奏 */
+        uint32_t step;
+        for (step = 0; step < CHAOX_LEFT_TEST_STEPS; step++)
+        {
+            uint32_t blink;
+            /* 1) 闪 LED (step+1) 次标号 */
+            for (blink = 0; blink <= step; blink++)
+            {
+                HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+                HAL_Delay(150);
+                HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+                HAL_Delay(250);
+            }
+            HAL_Delay(700);          /* 闪完留白，分清"这一步"和"下一步" */
+
+            /* 2) 施加该步状态：先刹车（右轮同时被刹死），再覆盖左轮四脚 */
+            Motor_Stop();
+            HAL_GPIO_WritePin(GPIOE, GPIO_PIN_11, kLeftTest[step].pe11 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(GPIOE, GPIO_PIN_14, kLeftTest[step].pe14 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, kLeftTest[step].ccr);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, kLeftTest[step].ccr);
+            HAL_Delay(3000);
+
+            /* 3) 刹车 1200 ms */
+            Motor_Stop();
+            HAL_Delay(1200);
+        }
     }
 #endif
   /* USER CODE END 2 */
