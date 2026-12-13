@@ -95,6 +95,9 @@ int flag=0;
    1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
    0 = 回到正常五路循迹行为。 */
 #define CHAOX_BOOT_SPIN_TEST 0
+/* 十字路口识别停车开关：1 = 主循环里一旦检测到五路全黑（十字/横线）就 Motor_Stop() 并锁死；
+   0 = 关闭，忽略路口继续循迹。 */
+#define CHAOX_CROSS_STOP 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -411,6 +414,21 @@ switch(CarMode)
 	case MODE_TRACK_FORWARD:
 
     Track_Read();
+
+#if CHAOX_CROSS_STOP
+    /* 十字路口停车（锁死）：五路全黑即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出；
+       只能断电/复位解除。
+       位置：Track_Read() 之后、任何 LeftMotor()/RightMotor() 之前，避免识别当轮再动一次。
+       continue 的目标是外层 while(1)（switch 不是循环）。 */
+    if(Track_CrossFlag)
+    {
+        Motor_Stop();
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);  /* LED 常亮 = 停在路口 */
+        HAL_Delay(50);          /* 降低空转，别把主循环跑成忙等 */
+        continue;               /* 锁死在此，直到断电/复位 */
+    }
+#endif
+
 	if(Lost_Flag==1)
 {
 	

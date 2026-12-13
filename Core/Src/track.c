@@ -31,6 +31,15 @@ int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
 static uint8_t LostCnt = 0;
 
 
+/* 十字路口识别标志：1 = 检测到五路全黑，只能由 Track_ClearCrossFlag() 清除 */
+uint8_t Track_CrossFlag = 0;
+
+/* 连续全黑帧计数：仅在全黑帧累加，正常帧清零 */
+static uint8_t Track_CrossCnt = 0;
+
+/* 连续多少次全黑判为十字路口：一次可能只是 8 帧滤波边界抖动，两次更稳 */
+#define TRACK_CROSS_CNT 2
+
 /* 读第 idx 路探头的原始电平：1 白底，0 黑线 */
 static uint8_t Track_ReadRaw(uint8_t idx)
 {
@@ -112,8 +121,19 @@ void Track_Read(void)
         LostCnt = 0;
         Lost_Flag = 0;
         MiddleSensor = 1;
+
+        /* 十字路口判定：连续 TRACK_CROSS_CNT 次全黑即置位，之后锁存 */
+        if(Track_CrossCnt < 0xFF)
+            Track_CrossCnt++;
+
+        if(Track_CrossCnt >= TRACK_CROSS_CNT)
+            Track_CrossFlag = 1;
+
         return;
     }
+
+    /* 正常帧（非全黑、非全白）：连续全黑计数清零 */
+    Track_CrossCnt = 0;
 
     LostCnt = 0;
     Lost_Flag = 0;
@@ -160,4 +180,12 @@ uint8_t Track_ReadMiddleSensor(void)
         return 0;   /* 黑线（检测到黑=高电平） */
 
     return 1;       /* 白底 */
+}
+
+
+/* 清除十字路口标志：锁存只能由外部显式调用本函数解除 */
+void Track_ClearCrossFlag(void)
+{
+    Track_CrossFlag = 0;
+    Track_CrossCnt = 0;
 }
