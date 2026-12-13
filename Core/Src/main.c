@@ -64,7 +64,8 @@ CarMode_t CarMode =MODE_TRACK_FORWARD;
 /* USER CODE BEGIN PV */
 
 int16_t BaseSpeed = 400;
-const int16_t back_Speed = 200;
+/* 后退基准速度 400 = 约 40% 占空比：实测低于 40% 电机起转不起来，会直接堵转 */
+const int16_t back_Speed = 400;
 uint8_t FindLineCnt = 0;
 volatile uint32_t UpEdge = 0;
 volatile uint32_t DownEdge = 0;
@@ -97,7 +98,7 @@ int flag=0;
 #define CHAOX_BOOT_SPIN_TEST 0
 /* 十字路口识别停车开关：1 = 主循环里一旦检测到五路全黑（十字/横线）就 Motor_Stop() 并锁死；
    0 = 关闭，忽略路口继续循迹。 */
-#define CHAOX_CROSS_STOP 1
+#define CHAOX_CROSS_STOP 0
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -446,27 +447,38 @@ switch(CarMode)
 
 break;
 
-	case MODE_LOST_BACK:
+case MODE_LOST_BACK:
+		/* 后退期间继续采样：重新看到线就立刻退出，不必干等超时。
+		   原来只在前进态采样，全白时"后退→前进→又全白"会无限循环，车永远挪不动。 */
+		Track_Read();
+
+		if(Lost_Flag == 0)      /* 已重新看到线：立即回到循迹 */
+		{
+			Motor_Stop();
+			FindLineCnt = 0;
+			CarMode = MODE_TRACK_FORWARD;
+			break;
+		}
 		if(LastDirection < 0)
 {
-    // 左弯丢线 → 后退时向左修
-    LeftMotor_Back(200);
-    RightMotor_Back(500);
+    // 左弯丢线 → 后退时向左修（左慢右快；400 = 40% 是起转门槛，低于它会堵转）
+    LeftMotor_Back(400);
+    RightMotor_Back(650);
 }
 else if(LastDirection > 0)
 {
-    // 右弯丢线 → 后退时向右修
-    LeftMotor_Back(500);
-    RightMotor_Back(200);
+    // 右弯丢线 → 后退时向右修（右慢左快；400 = 40% 是起转门槛，低于它会堵转）
+    LeftMotor_Back(650);
+    RightMotor_Back(400);
 }
 else
 {
-    LeftMotor_Back(240);
-    RightMotor_Back(240);
+    LeftMotor_Back(400);
+    RightMotor_Back(400);
 }
 
-    // 后退一小段时间
-    if(HAL_GetTick() - Mode_Back_Tick > 300)
+    // 后退一小段时间（300 ms 电机还没真正挪动，放宽到 400 ms）
+    if(HAL_GetTick() - Mode_Back_Tick > 400)
     {
         Motor_Stop();
 
