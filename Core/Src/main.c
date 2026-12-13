@@ -90,7 +90,11 @@ int flag=0;
    1 = 进入测试序列，一直循环到断电，主循环的 CarMode 状态机不执行；
    0 = 关闭，回到原来的五路循迹行为。排查完请置 0 重新编译。
    注意：测试期间只动左轮、右轮一直 Motor_Stop() 刹车，车会绕左轮蹭着走，请把车架起来。 */
-#define CHAOX_LEFT_TEST 1
+#define CHAOX_LEFT_TEST 0
+/* 上电一直原地左转测试开关（**临时**，量转弯半径 / 确认左轮能退用）：
+   1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
+   0 = 回到正常五路循迹行为。 */
+#define CHAOX_BOOT_SPIN_TEST 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -322,6 +326,17 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
     LastKeyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);   /* 上电按实际电平初始化，避免首轮被当作按下：PE1 上电实测为低 */
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
+#if CHAOX_BOOT_SPIN_TEST
+    /* 上电原地左转测试（临时）：左轮后退 + 右轮前进，等幅 => 绕两轮中点左转，
+       半径的理论下限是左右轮间距的一半。无限循环到断电，主循环状态机不执行。 */
+    Motor_Stop();
+    HAL_Delay(200);
+    while (1) {
+        LeftMotor_Back(BaseSpeed);
+        RightMotor(BaseSpeed);
+        HAL_Delay(10);
+    }
+#endif
 #if CHAOX_LEFT_TEST
     /* ---- 左轮候选状态表测试（临时排查用）：无限循环，直到断电 ----
        右轮全程保持 Motor_Stop() 的刹车态（四脚全高 + 四 CCR = 999），只动左轮，

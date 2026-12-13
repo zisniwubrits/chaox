@@ -52,10 +52,11 @@ void LeftMotor_Back(int16_t pwm)
 
     HAL_GPIO_WritePin(GPIOE,GPIO_PIN_14,GPIO_PIN_RESET);
 
-    __HAL_TIM_SET_COMPARE(&htim1,TIM_CHANNEL_1,pwm);
+    __HAL_TIM_SET_COMPARE(&htim1,TIM_CHANNEL_1,PWM_MAX - pwm);
 
-    __HAL_TIM_SET_COMPARE(&htim1,TIM_CHANNEL_3, pwm);
+    __HAL_TIM_SET_COMPARE(&htim1,TIM_CHANNEL_3, PWM_MAX - pwm);
 }
+/* 右轮后退未单独实测，按左轮结论对称修改 */
 void RightMotor_Back(int16_t pwm)
 {
     if(pwm < 0) pwm = 0;
@@ -67,9 +68,9 @@ void RightMotor_Back(int16_t pwm)
 
     HAL_GPIO_WritePin(GPIOB,GPIO_PIN_11,GPIO_PIN_RESET);
 
-    __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_2, pwm);
+    __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_2, PWM_MAX - pwm);
 
-    __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_3, pwm);
+    __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_3, PWM_MAX - pwm);
 }
 void Motor_Stop(void)
 {
