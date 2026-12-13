@@ -1,6 +1,6 @@
 # chaox — STM32G474 循迹避障小车
 
-STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹 + HC-SR04 避障 + 跟随/掉头模式。
+STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹（避障与跟随代码保留，当前未接入/不可达）+ 掉头、丢线后退、路口停车。
 
 ## 构建与验证
 
