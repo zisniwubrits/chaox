@@ -75,8 +75,13 @@ volatile uint8_t NewData = 0;
 uint8_t distanceReady = 0; // �״β���־
 uint32_t ModeTick = 0;
 uint32_t Mode_Back_Tick = 0;
+/* 按键/跟随模式开关：板上 PE1 悬空且未装按键，实测会被随机电平当成"按下"而误切 MODE_FOLLOW 并刹死整车。
+   0 = 完全禁用按键处理与 FOLLOW 切换（当前硬件正确值）；1 = 保留原行为（将来焊上按键再用）。 */
+#define CHAOX_KEY_ENABLE 0
+#if CHAOX_KEY_ENABLE
 static uint8_t FollowFlag = 0;  // 0: 循迹, 1: 跟随
 static uint8_t LastKeyState = 1; // 上次按键状态
+#endif
 uint32_t StartTick = 0;
 uint32_t DistanceTick = 0;      /* 最近一次有效回波的时间戳，用于判定读数过期 */
 #define DISTANCE_STALE_MS 300u   /* 超过这么久没有新回波即视为读数失效 */
@@ -96,9 +101,9 @@ int flag=0;
    1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
    0 = 回到正常五路循迹行为。 */
 #define CHAOX_BOOT_SPIN_TEST 0
-/* 十字路口识别停车开关：1 = 主循环里一旦检测到五路全黑（十字/横线）就 Motor_Stop() 并锁死；
-   0 = 关闭，忽略路口继续循迹。 */
-#define CHAOX_CROSS_STOP 0
+/* 十字路口识别停车开关：1 = 主循环里一旦锁存路口标志（连续 3 次稳定全黑，十字/横线）
+   就 Motor_Stop() 并锁死；0 = 关闭，忽略路口继续循迹。 */
+#define CHAOX_CROSS_STOP 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
@@ -325,9 +330,13 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
 
     CarMode = MODE_STOP;   /* 关键：否则进主循环立刻 40% 前进 */
     flag = 0;
+#if CHAOX_KEY_ENABLE
     FollowFlag = 0;
 #endif
+#endif
+#if CHAOX_KEY_ENABLE
     LastKeyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);   /* 上电按实际电平初始化，避免首轮被当作按下：PE1 上电实测为低 */
+#endif
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
 #if CHAOX_BOOT_SPIN_TEST
@@ -392,6 +401,7 @@ ModeTick = HAL_GetTick();
     /* USER CODE BEGIN 3 */
 		HC_SR04_NonBlocking();
 		float pid = PID_Calc(Track_Error);
+#if CHAOX_KEY_ENABLE
 uint8_t keyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);
 if(keyState == 0 && LastKeyState == 1)  // 检测按键下降沿
 {
@@ -403,6 +413,7 @@ if(keyState == 0 && LastKeyState == 1)  // 检测按键下降沿
 		flag=1;
 }
 LastKeyState = keyState;
+#endif
 if(CarMode != MODE_STOP&&flag==0)
 {
     if(CHAOX_RUN_TIMEOUT_MS != 0u && HAL_GetTick() - StartTick >= CHAOX_RUN_TIMEOUT_MS)
@@ -451,10 +462,13 @@ case MODE_LOST_BACK:
 		/* 后退期间继续采样：重新看到线就立刻退出，不必干等超时。
 		   原来只在前进态采样，全白时"后退→前进→又全白"会无限循环，车永远挪不动。 */
 		Track_Read();
+		/* 倒车期间的采样不参与路口判定：倒车擦过横线不应把整车锁死 */
+		Track_ClearCrossFlag();
 
 		if(Lost_Flag == 0)      /* 已重新看到线：立即回到循迹 */
 		{
 			Motor_Stop();
+			HAL_Delay(40);      /* 倒车→正转之间保持 40 ms 刹车，避免 H 桥瞬间换向 */
 			FindLineCnt = 0;
 			CarMode = MODE_TRACK_FORWARD;
 			break;
@@ -481,6 +495,7 @@ else
     if(HAL_GetTick() - Mode_Back_Tick > 400)
     {
         Motor_Stop();
+        HAL_Delay(40);     /* 同上：倒车→正转之间保持 40 ms 刹车 */
 
         Lost_Flag = 0;     // 清标志
         FindLineCnt = 0;   // 清计数

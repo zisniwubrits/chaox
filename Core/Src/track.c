@@ -37,8 +37,9 @@ uint8_t Track_CrossFlag = 0;
 /* 连续全黑帧计数：仅在全黑帧累加，正常帧清零 */
 static uint8_t Track_CrossCnt = 0;
 
-/* 连续多少次全黑判为十字路口：一次可能只是 8 帧滤波边界抖动，两次更稳 */
-#define TRACK_CROSS_CNT 2
+/* 连续多少次稳定全黑判为十字路口：必须是**连续**帧，中间只要夹了一帧全白或正常帧就重新计数。
+   实测取 2 时，相隔很远的两次孤立全黑会凑满计数并锁存，正好压线的正常循迹也会被误判成路口，故提到 3。 */
+#define TRACK_CROSS_CNT 3
 
 /* 读第 idx 路探头的原始电平：1 白底，0 黑线 */
 static uint8_t Track_ReadRaw(uint8_t idx)
@@ -110,6 +111,9 @@ void Track_Read(void)
             Lost_Flag = 1;
         else
             Lost_Flag = 0;
+
+        /* 全白帧同样打断"连续全黑"：否则相隔很远的两次孤立全黑也能凑满计数并锁存停车 */
+        Track_CrossCnt = 0;
 
         MiddleSensor = 1;
         return;
