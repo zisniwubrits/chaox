@@ -108,6 +108,15 @@ int flag=0;
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
 #define CHAOX_TURN_TIMEOUT_MS 0u
+/* 起步免疫：复位/上电后先不判路口，避免"车压在横带上上电 → 立刻判路口 → 永久锁死起不来"。
+   离开全黑区域（或超过 CHAOX_CROSS_ARM_MS 兜底）后才武装路口判定。 */
+#define CHAOX_CROSS_ARM_MS 3000u
+static uint8_t CrossArmed = 0;
+/* 抬车解锁：路口锁存后，五路全白（把车抬离地面/横带）连续保持足够次数即解除锁存，不必复位。
+   现场实测（2026-12-14）：路口停下后按 SW1 前后状态完全没变，SW1 不是复位键，PE1–PE4 也无按键，
+   所以"停机后重启继续走"不成立；抬车让五路全白是唯一可靠的"继续"手段。 */
+#define CHAOX_CROSS_UNLATCH_CNT 20u      /* 20 次 × 20 ms 主循环 ≈ 400 ms 全白 */
+static uint8_t WhiteHoldCnt = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -428,16 +437,46 @@ switch(CarMode)
     Track_Read();
 
 #if CHAOX_CROSS_STOP
-    /* 十字路口停车（锁死）：五路全黑即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出；
-       只能断电/复位解除。
+    /* 起步免疫期：还没武装前，丢弃任何路口判定，直到车离开全黑区域或超时兜底 */
+    if(!CrossArmed)
+    {
+        Track_ClearCrossFlag();
+        if(Track_IsAllBlack() == 0 || (HAL_GetTick() - StartTick) > CHAOX_CROSS_ARM_MS)
+            CrossArmed = 1;
+    }
+
+    /* 十字路口停车（锁死）：五路全黑即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出。
+       解锁出口只有两条：本处"抬车（五路全白持续 ≈400 ms）"自动解锁，或断电/复位。
        位置：Track_Read() 之后、任何 LeftMotor()/RightMotor() 之前，避免识别当轮再动一次。
        continue 的目标是外层 while(1)（switch 不是循环）。 */
     if(Track_CrossFlag)
     {
         Motor_Stop();
-        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);  /* LED 常亮 = 停在路口 */
-        HAL_Delay(50);          /* 降低空转，别把主循环跑成忙等 */
-        continue;               /* 锁死在此，直到断电/复位 */
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);   /* LED 常亮 = 停在路口 */
+
+        /* 抬车解锁：五路全白持续 CHAOX_CROSS_UNLATCH_CNT 次就恢复循迹。
+           抬车不足 400 ms 就放回线上 => 计数清零，仍保持锁存（防误触）。 */
+        if(Track_IsAllWhite())
+        {
+            if(WhiteHoldCnt < 0xFF)
+                WhiteHoldCnt++;
+
+            if(WhiteHoldCnt >= CHAOX_CROSS_UNLATCH_CNT)
+            {
+                Track_ClearCrossFlag();
+                CrossArmed = 0;          /* 重新进入起步免疫：放回线上时不会立刻又被判路口 */
+                WhiteHoldCnt = 0;
+                HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);   /* 灭灯 = 已解锁 */
+                CarMode = MODE_TRACK_FORWARD;
+            }
+        }
+        else
+        {
+            WhiteHoldCnt = 0;            /* 一旦有一路压黑，重新计时 */
+        }
+
+        HAL_Delay(20);                   /* ≈50 Hz，够判断又不忙等；与上面的计数时基一致 */
+        continue;
     }
 #endif
 

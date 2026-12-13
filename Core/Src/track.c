@@ -55,6 +55,34 @@ static uint8_t Track_ReadRaw(uint8_t idx)
 }
 
 
+/* 瞬时判断：五路当前是否同时压黑。用于起步免疫期，不走 Track_Filter。
+   返回 1 = 五路全黑，0 = 至少一路是白。取反逻辑沿用 Track_ReadRaw 的约定（0 = 检测到黑）。 */
+uint8_t Track_IsAllBlack(void)
+{
+    uint8_t i;
+    for(i = 0; i < TRACK_NUM; i++)
+    {
+        if(Track_ReadRaw(i) != 0)
+            return 0;   /* 有一路是白 */
+    }
+    return 1;
+}
+
+
+/* 瞬时判断：五路当前是否全部为白（用于"抬起车"解锁路口锁存），不走 Track_Filter。
+   返回 1 = 五路全白，0 = 至少一路压黑。约定沿用 Track_ReadRaw（0 = 检测到黑）。 */
+uint8_t Track_IsAllWhite(void)
+{
+    uint8_t i;
+    for(i = 0; i < TRACK_NUM; i++)
+    {
+        if(Track_ReadRaw(i) == 0)
+            return 0;   /* 有一路压黑 */
+    }
+    return 1;
+}
+
+
 /* 移位滤波：0 稳定低, 1 稳定高, 2 还没稳定 */
 static uint8_t Track_Filter(uint8_t level, uint8_t *history)
 {
