@@ -94,7 +94,7 @@ int flag=0;
 /* 上电一直原地左转测试开关（**临时**，量转弯半径 / 确认左轮能退用）：
    1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
    0 = 回到正常五路循迹行为。 */
-#define CHAOX_BOOT_SPIN_TEST 1
+#define CHAOX_BOOT_SPIN_TEST 0
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
