@@ -1,25 +1,56 @@
 #include "track.h"
 
+/*
+ * 五路灰度循迹。
+ *
+ * 实测接线（2026-12-13 经 SWD 逐路遮挡确认，切勿按引脚号排序）：
+ *   位置:  S0左1   S1左2   S2中间  S3右2   S4右1
+ *   引脚:  PD3     PD0     PD1     PD2     PD4
+ *   权重:  +2      +1       0      -1      -2
+ *
+ * 电平：检测到黑线时探头输出高电平 1，白底输出低电平 0（模块指示灯"亮"=检测到白）。
+ * 因此 Track_ReadRaw() 内部做了取反，返回值 0 仍表示"该路检测到黑"。
+ */
+
+#define TRACK_NUM 5
+
+/* 中间那一路在数组中的下标 */
+#define TRACK_MIDDLE_IDX 2
+
 int8_t Track_Error = 0;
 uint8_t Lost_Flag = 0;
 
-static uint8_t L_History = 0xFF;
-static uint8_t M_History = 0xFF;
-static uint8_t R_History = 0xFF;
+static const int8_t Track_Weight[TRACK_NUM] = {2, 1, 0, -1, -2};
 
-static int8_t Last_Error = 0;
-int8_t LastDirection = 0;   // -1�� 1��
-int8_t MiddleSensor=1;
+/* 每路一份历史，0xFF 表示"一直是白"，逐步移位用来消抖 */
+static uint8_t Track_History[TRACK_NUM] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+int8_t LastDirection = 0;   /* -1 左, 1 右 */
+int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
+
 static uint8_t LostCnt = 0;
 
 
-uint8_t ReadFilter(GPIO_TypeDef* GPIOx,
-                   uint16_t GPIO_Pin,
-                   uint8_t* history)
+/* 读第 idx 路探头的原始电平：1 白底，0 黑线 */
+static uint8_t Track_ReadRaw(uint8_t idx)
+{
+    switch(idx)
+    {
+        case 0:  return (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_3) == GPIO_PIN_RESET) ? 1 : 0;
+        case 1:  return (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_0) == GPIO_PIN_RESET) ? 1 : 0;
+        case 2:  return (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_1) == GPIO_PIN_RESET) ? 1 : 0;
+        case 3:  return (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_2) == GPIO_PIN_RESET) ? 1 : 0;
+        default: return (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_4) == GPIO_PIN_RESET) ? 1 : 0;
+    }
+}
+
+
+/* 移位滤波：0 稳定低, 1 稳定高, 2 还没稳定 */
+static uint8_t Track_Filter(uint8_t level, uint8_t *history)
 {
     *history <<= 1;
 
-    if(HAL_GPIO_ReadPin(GPIOx,GPIO_Pin))
+    if(level)
         *history |= 1;
 
     if(*history == 0x00)
@@ -31,114 +62,102 @@ uint8_t ReadFilter(GPIO_TypeDef* GPIOx,
     return 2;
 }
 
+
 void Track_Read(void)
 {
-    uint8_t L,M,R;
-    uint8_t LF,MF,RF;
+    uint8_t f[TRACK_NUM];
+    uint8_t i;
+    uint8_t BlackCnt = 0;
+    int16_t WeightSum = 0;
+    int16_t err;
 
-    LF = ReadFilter(GPIOD,GPIO_PIN_0,&L_History);
-    MF = ReadFilter(GPIOD,GPIO_PIN_1,&M_History);
-    RF = ReadFilter(GPIOD,GPIO_PIN_2,&R_History);
-
-    /* ����δ�ȶ� */
-    if(LF==2 || MF==2 || RF==2)
-        return;
-
-    L = LF;
-    M = MF;
-    R = RF;
-
-    /* ��⵽������ */
-
-    if(L==0 && M==1 && R==1)
+    for(i = 0; i < TRACK_NUM; i++)
     {
-        Track_Error = -12;
-        LastDirection = -1;
-        MiddleSensor=0;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
-
-			
+        f[i] = Track_Filter(Track_ReadRaw(i), &Track_History[i]);
     }
 
-    else if(L==0 && M==0 && R==1)
+    /* 任一路数据未稳定：本轮不更新任何状态 */
+    for(i = 0; i < TRACK_NUM; i++)
     {
-        Track_Error = -4;
-        LastDirection = -1;
-             MiddleSensor=1;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
+        if(f[i] == 2)
+            return;
     }
 
-    else if(L==1 && M==0 && R==1)
+    for(i = 0; i < TRACK_NUM; i++)
     {
-        Track_Error = 0;
-     MiddleSensor=1;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
+        if(f[i] == 0)
+        {
+            BlackCnt++;
+            WeightSum += Track_Weight[i];
+        }
     }
 
-    else if(L==1 && M==0 && R==0)
+    if(BlackCnt == 0)
     {
-        Track_Error = 4;
-        LastDirection = 1;
-     MiddleSensor=1;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
-    }
-
-    else if(L==1 && M==1 && R==0)
-    {
-        Track_Error = 12;
-        LastDirection = 1;
-     MiddleSensor=0;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
-    }
-
-    /* ȫ�� */
-
-    else if(L==1 && M==1 && R==1)
-    {
-        Track_Error = Last_Error;
-     MiddleSensor=1;
-        LostCnt = 0;
-        Lost_Flag = 0;
-
-    }
-
-    /* ȫ�� */
-
-    else if(L==0 && M==0 && R==0)
-    {
+        /* 全白：丢线，误差沿用上一次的结果 */
         LostCnt++;
 
         if(LostCnt >= 3)
-        {
             Lost_Flag = 1;
-
-    
-        }
         else
-        {
             Lost_Flag = 0;
-        }
 
         MiddleSensor = 1;
+        return;
     }
 
-    Last_Error = Track_Error;
+    if(BlackCnt == TRACK_NUM)
+    {
+        /* 全黑：横线或宽线，误差沿用上一次的结果 */
+        LostCnt = 0;
+        Lost_Flag = 0;
+        MiddleSensor = 1;
+        return;
+    }
+
+    LostCnt = 0;
+    Lost_Flag = 0;
+    MiddleSensor = (f[TRACK_MIDDLE_IDX] == 0) ? 0 : 1;
+
+    if(BlackCnt == 1 && f[0] == 0)
+    {
+        /* 只剩最左一路压线：正表示线在左，该向左转 */
+        err = 12;
+    }
+    else if(BlackCnt == 1 && f[4] == 0)
+    {
+        /* 只剩最右一路压线 */
+        err = -12;
+    }
+    else
+    {
+        /* 权重中心 * 4，四舍五入到整数：err = round(WeightSum * 4 / BlackCnt) */
+        if(WeightSum >= 0)
+            err = (int16_t)((WeightSum * 8 + BlackCnt) / (int16_t)(BlackCnt * 2));
+        else
+            err = (int16_t)((WeightSum * 8 - BlackCnt) / (int16_t)(BlackCnt * 2));
+    }
+
+    if(err < -12)
+        err = -12;
+
+    if(err > 12)
+        err = 12;
+
+    Track_Error = (int8_t)err;
+
+    if(err < 0)
+        LastDirection = -1;
+    else if(err > 0)
+        LastDirection = 1;
 }
+
+
 uint8_t Track_ReadMiddleSensor(void)
 {
-    // GPIOx��GPIO_Pin �������м䴫����ʵ�ʽ����޸�
-    if(HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_1) == GPIO_PIN_RESET)
-        return 0; // ����
-    else
-        return 1; // �׵�
+    /* 中间那一路是 PD1 */
+    if(HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_1) == GPIO_PIN_SET)
+        return 0;   /* 黑线（检测到黑=高电平） */
+
+    return 1;       /* 白底 */
 }

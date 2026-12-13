@@ -77,7 +77,15 @@ uint32_t Mode_Back_Tick = 0;
 static uint8_t FollowFlag = 0;  // 0: 循迹, 1: 跟随
 static uint8_t LastKeyState = 1; // 上次按键状态
 uint32_t StartTick = 0;
+uint32_t DistanceTick = 0;      /* 最近一次有效回波的时间戳，用于判定读数过期 */
+#define DISTANCE_STALE_MS 300u   /* 超过这么久没有新回波即视为读数失效 */
 int flag=0;
+/* 上电冒烟自检开关：置 0 关闭自检 */
+#define CHAOX_SMOKE_TEST 0
+/* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
+#define CHAOX_RUN_TIMEOUT_MS 0u
+/* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
+#define CHAOX_TURN_TIMEOUT_MS 0u
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -104,6 +112,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         distance = pulse_width / 58.0f; // cm
         UpEdgeValid = 0;
         NewData = 1;
+        DistanceTick = HAL_GetTick();     /* 记录回波时刻，供过期判定 */
         distanceReady = 1; // ���յ���Ч���
     }
 }
@@ -151,7 +160,7 @@ void Car_Control_NonBlocking(void)
             LeftMotor_Back(back_Speed);
             RightMotor_Back(back_Speed);
         }
-        else if(elapsed < 500) // ֹͣ300ms
+        else if(elapsed < 500) // 停止300ms
         {
             Motor_Stop();
         }
@@ -222,7 +231,62 @@ HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_3);
 
 HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2);
 HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
+/* ---- 上电极性诊断：6 段。顺序 1=左前100% 2=左前60% 3=左后60% 4=右前100% 5=右前60% 6=右后60% ---- */
+#if CHAOX_SMOKE_TEST
+    Motor_Stop();
+    LeftMotor(0);
+    RightMotor(0);
+    HAL_Delay(200);
+
+    /* 第 1 段：左轮 前进 100%（H:L 恒通、无 PWM） 0.4s —— 短促，避免满压过流 */
+    LeftMotor(999);
+    HAL_Delay(400);
+    Motor_Stop();
+    LeftMotor(0);
+    HAL_Delay(800);
+
+    /* 第 2 段：左轮 前进 60%（有 PWM，关断相为 H:H 刹车） 1.2s */
+    LeftMotor(600);
+    HAL_Delay(1200);
+    Motor_Stop();
+    LeftMotor(0);
+    HAL_Delay(800);
+
+    /* 第 3 段：左轮 后退 60%（关断相为 L:L 滑行） 1.2s */
+    LeftMotor_Back(600);
+    HAL_Delay(1200);
+    Motor_Stop();
+    LeftMotor(0);
+    HAL_Delay(800);
+
+    /* 第 4 段：右轮 前进 100% 0.4s */
+    RightMotor(999);
+    HAL_Delay(400);
+    Motor_Stop();
+    RightMotor(0);
+    HAL_Delay(800);
+
+    /* 第 5 段：右轮 前进 60% 1.2s */
+    RightMotor(600);
+    HAL_Delay(1200);
+    Motor_Stop();
+    RightMotor(0);
+    HAL_Delay(800);
+
+    /* 第 6 段：右轮 后退 60% 1.2s */
+    RightMotor_Back(600);
+    HAL_Delay(1200);
+    Motor_Stop();
+    RightMotor(0);
+    HAL_Delay(800);
+
+    CarMode = MODE_STOP;   /* 关键：否则进主循环立刻 40% 前进 */
+    flag = 0;
+    FollowFlag = 0;
+#endif
+    LastKeyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);   /* 上电按实际电平初始化，避免首轮被当作按下：PE1 上电实测为低 */
 ModeTick = HAL_GetTick();
+    StartTick = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -247,7 +311,7 @@ if(keyState == 0 && LastKeyState == 1)  // 检测按键下降沿
 LastKeyState = keyState;
 if(CarMode != MODE_STOP&&flag==0)
 {
-    if(HAL_GetTick() - StartTick >= 60000)
+    if(CHAOX_RUN_TIMEOUT_MS != 0u && HAL_GetTick() - StartTick >= CHAOX_RUN_TIMEOUT_MS)
     {
         CarMode = MODE_STOP;
     }
@@ -266,7 +330,7 @@ switch(CarMode)
     LeftMotor(BaseSpeed - pid);
     RightMotor(BaseSpeed + pid);
 
-    if(HAL_GetTick()-ModeTick > 30000)
+    if(CHAOX_TURN_TIMEOUT_MS != 0u && HAL_GetTick()-ModeTick > CHAOX_TURN_TIMEOUT_MS)
     {
       CarMode = MODE_TURN_AROUND;
 			ModeTick = HAL_GetTick();
@@ -339,7 +403,12 @@ break;
 		
 		case MODE_FOLLOW:
 
-    if(distance > 15)
+    if(!distanceReady || distance <= 0.0f ||
+       (HAL_GetTick() - DistanceTick) > DISTANCE_STALE_MS)   /* 读数过期：宁可停车，绝不后退 */
+    {
+        Motor_Stop();
+    }
+    else if(distance > 15)
     {
         LeftMotor(180);
         RightMotor(180);

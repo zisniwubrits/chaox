@@ -1,6 +1,6 @@
 #include "PID.h"
 
-float Kp = 80.0f;
+float Kp = 150.0f;
 float Ki = 0.0f;
 float Kd = 45.0f;
 float PID_Calc(float error)
@@ -22,10 +22,10 @@ float PID_Calc(float error)
           + Kd * (error - last_error);
 
     last_error = error;
-if(output > 250)
-    output = 250;
+if(output > 400)
+    output = 400;
 
-if(output < -250)
-    output = -250;
+if(output < -400)
+    output = -400;
     return output;
 }
