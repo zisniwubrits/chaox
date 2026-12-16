@@ -127,10 +127,11 @@ static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转�
 #define CHAOX_JUNCTION_TURN_DIR 0
 /* 原地转向速度（PWM 入参，0..999）：400 = 实测起转门槛，取 450 留余量；卡住不转时加大。 */
 #define CHAOX_JUNCTION_TURN_SPEED 450
-/* 90° 原地转向名义时长 (ms)：架空实测转到约 90° 所需时间；也是无确认时的固定时长停车点。 */
+/* 90° 原地转向名义时长 (ms)：用于决定确认窗口何时打开，不作为强制停车点；
+   到最大时长仍无确认才停车锁存。架空实测到约 90° 的时间填这里。 */
 #define CHAOX_JUNCTION_TURN_MS 900u
 /* 退出确认窗口长度 (ms)：只在名义转向的最后这段时间（TURN_MS - 本值）打开中心线确认，
-   避免转向刚开始/过早确认；到 TURN_MS 停车后仍可确认，直到最大时长。 */
+   避免转向刚开始/过早确认；确认前持续旋转，直到确认成功或到达最大时长。 */
 #define CHAOX_JUNCTION_CONFIRM_WINDOW_MS 250u
 /* 最大转向时长 (ms)：到期仍未确认则刹车并保持锁存（LED 亮、不恢复循迹）；必须 >= TURN_MS。 */
 #define CHAOX_JUNCTION_TURN_MAX_MS 1400u
@@ -151,7 +152,7 @@ static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转�
 #endif
 static uint32_t JunctionStopTick = 0;    /* 进入路口停车状态的时刻 */
 static uint32_t JunctionTurnTick = 0;    /* 开始原地转向的时刻 */
-static uint8_t JunctionSpinActive = 0;   /* 1 = 正在输出原地旋转；0 = 已到名义时长，停稳等待确认 */
+static uint8_t JunctionSpinActive = 0;   /* 1 = 正在原地旋转，直到出口确认或超时才停 */
 static uint8_t JunctionConfirmCnt = 0;   /* 出口确认连续计数 */
 /* 丢线后先保持最后方向继续前进的容忍时间：全白持续超过它才进 MODE_LOST_BACK 后退找线 */
 #define CHAOX_LOST_FORWARD_MS 400u
@@ -648,35 +649,20 @@ case MODE_JUNCTION_TURN:
     Track_Read();
     Track_ClearCrossFlag();
 
-    /* 原地旋转阶段：以受控速度一侧后退、一侧前进；到名义时长先停稳（固定时长兜底） */
+    /* 原地旋转阶段：以受控速度一侧后退、一侧前进。
+       名义时长只用于打开确认窗口，未确认时继续转，避免转速偏慢就必然失败。 */
     if(JunctionSpinActive)
     {
-        if(elapsed >= CHAOX_JUNCTION_TURN_MS)
-        {
-            Motor_Stop();
-            HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
-            JunctionSpinActive = 0;
-        }
 #if (CHAOX_JUNCTION_TURN_DIR == 0)
-        else
-        {
-            LeftMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
-            RightMotor(CHAOX_JUNCTION_TURN_SPEED);
-        }
+        LeftMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
+        RightMotor(CHAOX_JUNCTION_TURN_SPEED);
 #else
-        else
-        {
-            LeftMotor(CHAOX_JUNCTION_TURN_SPEED);
-            RightMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
-        }
+        LeftMotor(CHAOX_JUNCTION_TURN_SPEED);
+        RightMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
 #endif
     }
-    else
-    {
-        Motor_Stop();           /* 固定时长已到：保持停稳，只在原地等出口确认 */
-    }
 
-    /* 出口确认窗口：名义转向的最后 CHAOX_JUNCTION_CONFIRM_WINDOW_MS 才打开，停稳后继续开放到最大时长。
+    /* 出口确认窗口：名义转向的最后 CHAOX_JUNCTION_CONFIRM_WINDOW_MS 才打开，持续到最大时长。
        要求中心线稳定压线（MiddleSensor == 0，滤波后）且当前中心仍压线（Track_ReadMiddleSensor() == 0，
        防滤波旧值滞留）、瞬时非多路黑，连续 CHAOX_JUNCTION_CONFIRM_CNT 帧。 */
     confirmWindowOpen = ((elapsed + CHAOX_JUNCTION_CONFIRM_WINDOW_MS) >= CHAOX_JUNCTION_TURN_MS) ? 1u : 0u;
