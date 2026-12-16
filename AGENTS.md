@@ -1,21 +1,21 @@
 # chaox — STM32G474 循迹避障小车
 
-STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹（避障与跟随代码保留，当前未接入/不可达）+ 掉头、丢线后退、路口停车。
+STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹（避障与跟随代码保留，当前未接入/不可达）+ 掉头、丢线后退、路口识别后停车→原地约 90° 转向→恢复循迹（方向可编译期选择，默认左转）。
 
 ## 构建与验证
 
-构建脚本是**纯 PATH 型**（`cmake/gcc-arm-none-eabi.cmake` 只找 `arm-none-eabi-` 前缀，没有硬编码 bundle 路径），本机 PATH 上已有 cmake 4.2.0 / ninja / 三代 arm-none-eabi-gcc：**首位是 14.2.1**（`C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi\14.2 rel1\bin`），10.3.1（`D:\Program Files (x86)\GNU Arm Embedded Toolchain\10 2021.10\bin`）排第二，其后还有 13.2-R1。**`build/Debug` 的 CMakeCache 仍钉在 10.3.1**，所以下文/STATE 里的占用数字都只对 10.3.1 成立；重新 `cmake --preset Debug` 会选到 14.2.1，产物占用随之变化（旧版本实测比 10.3.1 多 92 B），且 ld 2.43 会额外警告 `LOAD segment with RWX permissions`。不需要 ST bundle 也能编：
+构建脚本是**纯 PATH 型**（`cmake/gcc-arm-none-eabi.cmake` 只找 `arm-none-eabi-` 前缀，没有硬编码 bundle 路径），本机 PATH 上已有 cmake 4.2.0 / ninja / 多代 arm-none-eabi-gcc：**首位是 14.2.1**（`C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi\14.2 rel1\bin`），其后还有 10.3.1、13.2-R1。**当前 `build/Debug` 的 CMakeCache 钉在 ST bundle 13.3.1**（`C:\Users\zbrg\AppData\Local\stm32cube\bundles\gnu-tools-for-stm32\13.3.1+st.9`），所以下文/STATE 里的占用数字只对该编译器成立；重新 `cmake --preset Debug` 会按 PATH 选到 14.2.1，产物占用随之变化，且 ld 2.43 会额外警告 `LOAD segment with RWX permissions`。不需要 ST bundle 也能编：
 
 ```powershell
 cmake --preset Debug          # 首次，或改了 CMake 文件之后
 cmake --build build/Debug     # 增量构建，产物 build/Debug/chaox.elf
 ```
 
-以退出码 0 且出现 `Linking C executable chaox.elf` 为完成标准，链接时会打印占用：**FLASH 18752 B（text 18712 + data 40）、RAM 1888 B**（链接器口径；`arm-none-eabi-size` 的 `data 40 + bss 1856` = 1896 B，多算的 8 B 是 `.init_array`/`.fini_array`，实占 FLASH）。`CHAOX_SMOKE_TEST=0` 时不含 6 段上电诊断序列。编码相关告警不是失败。
+以退出码 0 且出现 `Linking C executable chaox.elf` 为完成标准，链接时会打印占用：**FLASH 19544 B（text 19504 + data 40）、RAM 1920 B**（链接器口径，GCC 13.3.1；`arm-none-eabi-size` 的 `data 40 + bss 1888` = 1928 B，多算的 8 B 是 `.init_array`/`.fini_array`，实占 FLASH）。`CHAOX_SMOKE_TEST=0` 时不含 6 段上电诊断序列。编码相关告警不是失败。
 
-`STM32G474XX_FLASH.ld` 里 4 处段属性 `(READONLY)` **已被删掉**（`.ARM.extab` / `.preinit_array` / `.init_array` / `.fini_array`）：该属性要 binutils ≥ 2.39，`build/Debug` 钉住的 10.3.1（ld 2.36.1）会报 `non constant or forward reference address expression`。删掉后布局不受影响（本工程没有 `.ARM.extab`/`.ARM.exidx` 输入节），换回 13.3.1 也照样能编，**不要"顺手"加回去**。
+`STM32G474XX_FLASH.ld` 里 4 处段属性 `(READONLY)` **已被删掉**（`.ARM.extab` / `.preinit_array` / `.init_array` / `.fini_array`）：该属性要 binutils ≥ 2.39，老的 10.3.1（ld 2.36.1）会报 `non constant or forward reference address expression`。删掉后布局不受影响（本工程没有 `.ARM.extab`/`.ARM.exidx` 输入节），换回 13.3.1 也照样能编，**不要"顺手"加回去**。
 
-如果哪天真装了 ST bundle 的 gnu-tools 13.3.1，把 PATH 前置到它即可（`$env:PATH = "$b\gnu-tools-for-stm32\13.3.1+st.9\bin;$env:PATH"`），`.ld` 无需还原。
+ST bundle 的 gnu-tools 13.3.1 已在本机（`C:\Users\zbrg\AppData\Local\stm32cube\bundles\gnu-tools-for-stm32\13.3.1+st.9`）并被当前 `build/Debug` 使用；要换版本时前置 PATH 即可，`.ld` 无需还原。
 
 ### Python 工具（venv）
 

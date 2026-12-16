@@ -23,7 +23,7 @@
 | 掉头防卡死 | 5 s 超时后强制回循迹 | `ModeTick` |
 | 掉头停车缓冲 | `HAL_Delay(80)`，阻塞 | `MODE_TURN_AROUND` |
 | 丢线 → 保持前进 → 后退修正 | 全白先保持最后方向前进 `CHAOX_LOST_FORWARD_MS`（400 ms），超时才进 `MODE_LOST_BACK` 后退；进入后每轮先 `Track_Read()`，见线即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹，否则后退到 **400 ms** 超时（同样 40 ms 刹车） | `LostForwardTick` / `Mode_Back_Tick` |
-| 十字路口停车（锁死） | ≥3 路稳定黑连续 3 帧（十字/单侧 T）置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `Motor_Stop()`+LED 常亮+`continue`，只能断电/复位 | `MODE_TRACK_FORWARD` |
+| 十字路口处理 | ≥3 路稳定黑连续 3 帧（十字/单侧 T）置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `MODE_JUNCTION_STOP` 停车 `CHAOX_JUNCTION_STOP_MS`（450 ms）+LED 常亮 → `MODE_JUNCTION_TURN` 原地旋转（`CHAOX_JUNCTION_TURN_DIR` 0=左/1=右，速度 `CHAOX_JUNCTION_TURN_SPEED`，名义 `CHAOX_JUNCTION_TURN_MS`）；最后 `CHAOX_JUNCTION_CONFIRM_WINDOW_MS` 窗口内中心线稳定压线且非多路黑连续 `CHAOX_JUNCTION_CONFIRM_CNT` 帧即 `Motor_Stop()`+短刹车并恢复循迹；到 `CHAOX_JUNCTION_TURN_MAX_MS` 仍未确认则 `MODE_JUNCTION_FAILED` 停车锁存（LED 常亮），没有抬车自动解锁 | `MODE_TRACK_FORWARD` / `MODE_JUNCTION_*` |
 | 整机停机 | `CHAOX_RUN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时上电后超时 | `StartTick` |
 | 跟随档位（当前不可达） | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
 
@@ -33,11 +33,11 @@
 
 - `CHAOX_BOOT_SPIN_TEST`（`main.c:103`，当前 `0`）：上电后 `LeftMotor_Back(BaseSpeed)` + `RightMotor(BaseSpeed)` 等幅原地左转，无限循环；用来量转弯半径，实测 **17 cm**（轮距约 25 cm，理论下限 12.5 cm，差在圆心偏右后轮、四轮抓地不均，不再优化）。
 - `CHAOX_LEFT_TEST`（`main.c:99`，当前 `0`）：右轮全程 `Motor_Stop()` 刹车，左轮按 `kLeftTest[]` 的 7 组 `(PE11, PE14, TIM1 CCR)` 逐条试，LED 闪 N 下 = 第 N 步；用来查左轮转向/抱死。车要架起来。
-- `CHAOX_CROSS_STOP`（`main.c:106`，当前 `1`）：十字路口停车总开关，置 0 只忽略路口、继续循迹。
+- `CHAOX_CROSS_STOP`（当前 `1`）：十字路口处理总开关，置 0 只忽略路口、继续循迹。
 
 ### 全局量约定
 
-`BaseSpeed`(400)、`back_Speed`(400，即 40% 起转门槛)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
+`BaseSpeed`(400)、`back_Speed`(400，即 40% 起转门槛)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`；路口状态新增 `CrossArmTick`/`JunctionStopTick`/`JunctionTurnTick`/`JunctionSpinActive`/`JunctionConfirmCnt`（均 `main.c` 内部）。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
 
 `Car_Control_NonBlocking()` 目前无人调用，改避障逻辑前先确认这一点。
 
@@ -56,9 +56,9 @@
 - 误差：`err = round(WeightSum / BlackCnt * 4)`（权重用上表），再夹到 ±12。`err > 0` 表示黑线偏**左**、该向**左**转：`main.c` 写 `LeftMotor(BaseSpeed - pid)` / `RightMotor(BaseSpeed + pid)`，左慢右快即左转。
 - 特例：只剩 S0 单路黑 ⇒ `err = +12`；只剩 S4 单路黑 ⇒ `err = -12`。
 - 全白（`BlackCnt==0`）与 ≥3 路稳定黑（`TRACK_CROSS_MIN=3`，任意至少 3 路的十字/单侧 T 横带）都**沿用上一次 `Track_Error`** 并提前 `return`；全白时 `LostCnt` 累加，连续 3 次置 `Lost_Flag = 1`，任何有效组合清零。正常循迹线宽只压 1–2 路。
-- **十字路口**：≥3 路稳定黑帧连续累加 `Track_CrossCnt`，达 `TRACK_CROSS_CNT=3` 置 `Track_CrossFlag=1` 并锁存；**全白帧与正常帧都把计数清零**（否则相隔很远的两次孤立路口帧也能凑满）。唯一清除入口是 `Track_ClearCrossFlag()`，`MODE_LOST_BACK` 采样后调用它丢弃倒车期间的误检。
-- `MiddleSensor`：中间 S2 压线 = 0、白底 = 1（全白/路口帧按 1 处理），掉头判定用它。
-- `Track_ReadMiddleSensor()` 是另一份直接读 PD1 的实现（内部已取反），主流程没调用它。
+- **十字路口**：≥3 路稳定黑帧连续累加 `Track_CrossCnt`，达 `TRACK_CROSS_CNT=3` 置 `Track_CrossFlag=1` 并锁存；**全白帧与正常帧都把计数清零**（否则相隔很远的两次孤立路口帧也能凑满）。唯一清除入口是 `Track_ClearCrossFlag()`，`MODE_LOST_BACK` 与 `MODE_JUNCTION_*` 每轮都调用它（前者丢弃倒车误检，后者防转向时扫过横带再次锁存）。
+- `MiddleSensor`：中间 S2 压线 = 0、白底 = 1（全白/路口帧按 1 处理），掉头判定与路口出口确认都用它。
+- `Track_ReadMiddleSensor()` 是另一份直接读 PD1 的实现（内部已取反）；主流程只在路口转向出口确认时用它要求"当前中心仍压线"。
 - `LastDirection` 由 err 符号推导（`err<0 → -1`、`err>0 → +1`），`MODE_LOST_BACK` 用它的符号选后退修正方向；这套符号与「`err>0` = 线在左」是否真正对齐**尚未实测**，改丢线回退前先确认。
 - 胶带宽 **0.75–0.9 cm（约为原 1.5–1.8 cm 的一半）**、五路间距 < 1 cm：线宽已与路距接近，单路/少数路压黑更常见（未按新线宽实测）；配 `Kp=60`、限幅 ±200，`|err|≥4` 才会打满（`60×4=240`）。
 - 起步免疫判据用瞬时 `Track_IsJunctionPattern()`（五路中 ≥3 路当前压黑，不走滤波）；`Track_IsAllBlack()` 保留但不再用于起步免疫。

@@ -36,7 +36,10 @@ typedef enum
     MODE_TURN_AROUND,
     MODE_LOST_BACK, 
 	MODE_STOP,
-    MODE_FOLLOW
+    MODE_FOLLOW,
+    MODE_JUNCTION_STOP,   /* 识别路口后停车保持（LED 亮） */
+    MODE_JUNCTION_TURN,   /* 原地转向 + 出口确认 */
+    MODE_JUNCTION_FAILED  /* 转向超时未确认：安全停车并保持锁存（LED 亮） */
 }CarMode_t;
 
 CarMode_t CarMode =MODE_TRACK_FORWARD;
@@ -101,22 +104,55 @@ int flag=0;
    1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
    0 = 回到正常五路循迹行为。 */
 #define CHAOX_BOOT_SPIN_TEST 0
-/* 十字路口识别停车开关：1 = 主循环里一旦锁存路口标志（≥3 路稳定黑连续 3 帧，十字/单侧 T）
-   就 Motor_Stop() 并锁死；0 = 关闭，忽略路口继续循迹。 */
+/* 十字路口处理总开关：1 = 主循环里一旦锁存路口标志（≥3 路稳定黑连续 3 帧，十字/单侧 T）
+   就按下面的流程停车→原地转向→恢复循迹；0 = 关闭，忽略路口继续循迹。 */
 #define CHAOX_CROSS_STOP 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
 #define CHAOX_TURN_TIMEOUT_MS 0u
-/* 起步免疫：复位/上电后先不判路口，避免"车压在横带上上电 → 立刻判路口 → 永久锁死起不来"。
-   离开路口区域（瞬时 <3 路压黑，或超过 CHAOX_CROSS_ARM_MS 兜底）后才武装路口判定。 */
+/* 起步/转向后免疫：从 CrossArmTick 起先不判路口，避免"车压在横带上上电/刚转完向还压着横带
+   → 立刻又判路口"。至少经过 CHAOX_CROSS_REARM_DELAY_MS 且离开路口区域（瞬时 <3 路压黑），
+   或经过 CHAOX_CROSS_ARM_MS 兜底后才武装路口判定。计时用相对 HAL_GetTick() 差值，
+   不再用开机 uptime，避免开机超过该值后条件恒真、免疫失效。 */
 #define CHAOX_CROSS_ARM_MS 3000u
 static uint8_t CrossArmed = 0;
-/* 抬车解锁：路口锁存后，五路全白（把车抬离地面/横带）连续保持足够次数即解除锁存，不必复位。
-   现场实测（2026-12-14）：路口停下后按 SW1 前后状态完全没变，SW1 不是复位键，PE1–PE4 也无按键，
-   所以"停机后重启继续走"不成立；抬车让五路全白是唯一可靠的"继续"手段。 */
-#define CHAOX_CROSS_UNLATCH_CNT 20u      /* 20 次 × 20 ms 主循环 ≈ 400 ms 全白 */
-static uint8_t WhiteHoldCnt = 0;
+static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转向时用 HAL_GetTick() 赋值） */
+
+/* ---- 十字路口转弯参数（上车标定用；改完重编，常量都在 main.c 用户可调参数区） ---- */
+/* 路口命中后停车保持时间 (ms)：先停稳并点亮 LED，约 400–500；期间不输出电机。 */
+#define CHAOX_JUNCTION_STOP_MS 450u
+/* 转向方向：0 = 左转（默认），1 = 右转。只改这一个数即可切换左右转。
+   左转 = 左轮后退 + 右轮前进；右转 = 左轮前进 + 右轮后退，均为原地旋转。 */
+#define CHAOX_JUNCTION_TURN_DIR 0
+/* 原地转向速度（PWM 入参，0..999）：400 = 实测起转门槛，取 450 留余量；卡住不转时加大。 */
+#define CHAOX_JUNCTION_TURN_SPEED 450
+/* 90° 原地转向名义时长 (ms)：架空实测转到约 90° 所需时间；也是无确认时的固定时长停车点。 */
+#define CHAOX_JUNCTION_TURN_MS 900u
+/* 退出确认窗口长度 (ms)：只在名义转向的最后这段时间（TURN_MS - 本值）打开中心线确认，
+   避免转向刚开始/过早确认；到 TURN_MS 停车后仍可确认，直到最大时长。 */
+#define CHAOX_JUNCTION_CONFIRM_WINDOW_MS 250u
+/* 最大转向时长 (ms)：到期仍未确认则刹车并保持锁存（LED 亮、不恢复循迹）；必须 >= TURN_MS。 */
+#define CHAOX_JUNCTION_TURN_MAX_MS 1400u
+/* 退出确认连续帧数：中心线稳定压线且非多路黑连续这么多帧，才允许结束转向。 */
+#define CHAOX_JUNCTION_CONFIRM_CNT 3u
+/* 转向结束/超时后的短刹车时间 (ms)：避免电机正反转瞬间换向。 */
+#define CHAOX_JUNCTION_BRAKE_MS 40u
+/* 转向完成回循迹后，重新武装路口检测的最小相对延时 (ms)：防止同一路口残留横带立刻再次停车。 */
+#define CHAOX_CROSS_REARM_DELAY_MS 600u
+#if (CHAOX_JUNCTION_TURN_DIR != 0) && (CHAOX_JUNCTION_TURN_DIR != 1)
+#error "CHAOX_JUNCTION_TURN_DIR must be 0 (left) or 1 (right)"
+#endif
+#if (CHAOX_JUNCTION_CONFIRM_WINDOW_MS > CHAOX_JUNCTION_TURN_MS)
+#error "CHAOX_JUNCTION_CONFIRM_WINDOW_MS must not exceed CHAOX_JUNCTION_TURN_MS"
+#endif
+#if (CHAOX_JUNCTION_TURN_MAX_MS < CHAOX_JUNCTION_TURN_MS)
+#error "CHAOX_JUNCTION_TURN_MAX_MS must be >= CHAOX_JUNCTION_TURN_MS"
+#endif
+static uint32_t JunctionStopTick = 0;    /* 进入路口停车状态的时刻 */
+static uint32_t JunctionTurnTick = 0;    /* 开始原地转向的时刻 */
+static uint8_t JunctionSpinActive = 0;   /* 1 = 正在输出原地旋转；0 = 已到名义时长，停稳等待确认 */
+static uint8_t JunctionConfirmCnt = 0;   /* 出口确认连续计数 */
 /* 丢线后先保持最后方向继续前进的容忍时间：全白持续超过它才进 MODE_LOST_BACK 后退找线 */
 #define CHAOX_LOST_FORWARD_MS 400u
 static uint32_t LostForwardTick = 0;   /* 开始容忍计时的时刻 */
@@ -352,6 +388,7 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
 #endif
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
+    CrossArmTick = HAL_GetTick();   /* 上电起始免疫以此刻为相对计时起点 */
 #if CHAOX_BOOT_SPIN_TEST
     /* 上电原地左转测试（临时）：左轮后退 + 右轮前进，等幅 => 绕两轮中点左转，
        半径的理论下限是左右轮间距的一半。无限循环到断电，主循环状态机不执行。 */
@@ -441,46 +478,29 @@ switch(CarMode)
     Track_Read();
 
 #if CHAOX_CROSS_STOP
-    /* 起步免疫期：还没武装前，丢弃任何路口判定，直到车离开路口区域（瞬时 <3 路压黑）或超时兜底 */
+    /* 起步/转向后免疫期：还没武装前，丢弃任何路口判定。
+       条件（相对 CrossArmTick 计时）：至少 CHAOX_CROSS_REARM_DELAY_MS，且车离开路口区域
+       （瞬时 <3 路压黑）；或超过 CHAOX_CROSS_ARM_MS 兜底。 */
     if(!CrossArmed)
     {
         Track_ClearCrossFlag();
-        if(Track_IsJunctionPattern() == 0 || (HAL_GetTick() - StartTick) > CHAOX_CROSS_ARM_MS)
+        uint32_t armElapsed = HAL_GetTick() - CrossArmTick;
+        if(armElapsed >= CHAOX_CROSS_REARM_DELAY_MS &&
+           (Track_IsJunctionPattern() == 0 || armElapsed >= CHAOX_CROSS_ARM_MS))
             CrossArmed = 1;
     }
 
-    /* 十字路口停车（锁死）：≥3 路稳定黑连续 3 帧（十字/单侧 T）即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出。
-       解锁出口只有两条：本处"抬车（五路全白持续 ≈400 ms）"自动解锁，或断电/复位。
-       位置：Track_Read() 之后、任何 LeftMotor()/RightMotor() 之前，避免识别当轮再动一次。
-       continue 的目标是外层 while(1)（switch 不是循环）。 */
+    /* 十字路口：≥3 路稳定黑连续 3 帧（十字/单侧 T）即停车、点亮 LED，进入
+       MODE_JUNCTION_STOP → MODE_JUNCTION_TURN 完成原地转向并恢复循迹。
+       位置：Track_Read() 之后、任何 LeftMotor()/RightMotor() 之前，避免识别当轮再动一次。 */
     if(Track_CrossFlag)
     {
         Motor_Stop();
-        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);   /* LED 常亮 = 停在路口 */
-
-        /* 抬车解锁：五路全白持续 CHAOX_CROSS_UNLATCH_CNT 次就恢复循迹。
-           抬车不足 400 ms 就放回线上 => 计数清零，仍保持锁存（防误触）。 */
-        if(Track_IsAllWhite())
-        {
-            if(WhiteHoldCnt < 0xFF)
-                WhiteHoldCnt++;
-
-            if(WhiteHoldCnt >= CHAOX_CROSS_UNLATCH_CNT)
-            {
-                Track_ClearCrossFlag();
-                CrossArmed = 0;          /* 重新进入起步免疫：放回线上时不会立刻又被判路口 */
-                WhiteHoldCnt = 0;
-                HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);   /* 灭灯 = 已解锁 */
-                CarMode = MODE_TRACK_FORWARD;
-            }
-        }
-        else
-        {
-            WhiteHoldCnt = 0;            /* 一旦有一路压黑，重新计时 */
-        }
-
-        HAL_Delay(20);                   /* ≈50 Hz，够判断又不忙等；与上面的计数时基一致 */
-        continue;
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);   /* LED 常亮 = 路口处理中 */
+        CrossArmed = 0;                  /* 本次路口已消费；成功转向后再重新武装 */
+        JunctionStopTick = HAL_GetTick();
+        CarMode = MODE_JUNCTION_STOP;
+        break;                           /* 本轮不再输出循迹电机 */
     }
 #endif
 
@@ -594,6 +614,123 @@ case MODE_TURN_AROUND:
     }
 
 break;
+
+case MODE_JUNCTION_STOP:
+{
+    /* 路口命中后停车保持：先 Motor_Stop() 停稳并保持 LED 常亮，等 CHAOX_JUNCTION_STOP_MS 后进入转向。
+       期间继续 Track_Read() 保持滤波历史连续，但路口标志每轮清掉，避免残留。 */
+    Motor_Stop();
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+    Track_Read();
+    Track_ClearCrossFlag();
+
+    if(HAL_GetTick() - JunctionStopTick >= CHAOX_JUNCTION_STOP_MS)
+    {
+        /* 转向开始：复位出口确认与历史计时，转向期间不进入丢线后退逻辑 */
+        JunctionTurnTick = HAL_GetTick();
+        JunctionSpinActive = 1;
+        JunctionConfirmCnt = 0;
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
+        CarMode = MODE_JUNCTION_TURN;
+    }
+    break;
+}
+
+case MODE_JUNCTION_TURN:
+{
+    uint32_t now = HAL_GetTick();
+    uint32_t elapsed = now - JunctionTurnTick;
+    uint8_t confirmWindowOpen;
+
+    /* 转向期间继续采样（保持滤波历史），并始终清掉路口标志：原地旋转扫过横带不能再次锁存 */
+    Track_Read();
+    Track_ClearCrossFlag();
+
+    /* 原地旋转阶段：以受控速度一侧后退、一侧前进；到名义时长先停稳（固定时长兜底） */
+    if(JunctionSpinActive)
+    {
+        if(elapsed >= CHAOX_JUNCTION_TURN_MS)
+        {
+            Motor_Stop();
+            HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
+            JunctionSpinActive = 0;
+        }
+#if (CHAOX_JUNCTION_TURN_DIR == 0)
+        else
+        {
+            LeftMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
+            RightMotor(CHAOX_JUNCTION_TURN_SPEED);
+        }
+#else
+        else
+        {
+            LeftMotor(CHAOX_JUNCTION_TURN_SPEED);
+            RightMotor_Back(CHAOX_JUNCTION_TURN_SPEED);
+        }
+#endif
+    }
+    else
+    {
+        Motor_Stop();           /* 固定时长已到：保持停稳，只在原地等出口确认 */
+    }
+
+    /* 出口确认窗口：名义转向的最后 CHAOX_JUNCTION_CONFIRM_WINDOW_MS 才打开，停稳后继续开放到最大时长。
+       要求中心线稳定压线（MiddleSensor == 0，滤波后）且当前中心仍压线（Track_ReadMiddleSensor() == 0，
+       防滤波旧值滞留）、瞬时非多路黑，连续 CHAOX_JUNCTION_CONFIRM_CNT 帧。 */
+    confirmWindowOpen = ((elapsed + CHAOX_JUNCTION_CONFIRM_WINDOW_MS) >= CHAOX_JUNCTION_TURN_MS) ? 1u : 0u;
+    if(confirmWindowOpen && MiddleSensor == 0 && Track_ReadMiddleSensor() == 0 &&
+       Track_IsJunctionPattern() == 0)
+    {
+        if(JunctionConfirmCnt < 0xFF)
+            JunctionConfirmCnt++;
+    }
+    else
+    {
+        JunctionConfirmCnt = 0;
+    }
+
+    if(JunctionConfirmCnt >= CHAOX_JUNCTION_CONFIRM_CNT)
+    {
+        /* 已落回另一条车道：立即停止并短刹车，复位路口锁存/计时后回到循迹 */
+        Motor_Stop();
+        HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
+        JunctionSpinActive = 0;
+        JunctionConfirmCnt = 0;
+        Track_ClearCrossFlag();
+        CrossArmed = 0;                 /* 重新进入免疫，CrossArmTick 用相对时间重新起算 */
+        CrossArmTick = HAL_GetTick();
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
+        Lost_Flag = 0;
+        ModeTick = HAL_GetTick();
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+        CarMode = MODE_TRACK_FORWARD;
+        break;
+    }
+
+    if(elapsed >= CHAOX_JUNCTION_TURN_MAX_MS)
+    {
+        /* 超时仍无确认：安全停车并保持锁存（LED 亮），不恢复循迹、不盲走 */
+        Motor_Stop();
+        HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
+        JunctionSpinActive = 0;
+        JunctionConfirmCnt = 0;
+        HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+        CarMode = MODE_JUNCTION_FAILED;
+    }
+    break;
+}
+
+case MODE_JUNCTION_FAILED:
+{
+    /* 转向未能确认：保持刹车与 LED 常亮，只能断电/复位。不自动解锁，避免原地转偏后全白就"盲走" */
+    Motor_Stop();
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+    break;
+}
 		
 		case MODE_FOLLOW:
 
