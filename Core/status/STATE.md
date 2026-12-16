@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-应用层可编译：模式状态机（循迹/掉头/丢线后退/停车）、五路循迹已实现；`MODE_FOLLOW` 与避障代码保留但**当前不可达/不工作**（`CHAOX_KEY_ENABLE=0`、`Car_Control_NonBlocking()` 无人调用）；CMake 构建通过。
+应用层可编译：模式状态机（循迹/掉头/丢线后退/停车；丢线先保持方向前进 400 ms 才后退）、五路循迹已实现；`MODE_FOLLOW` 与避障代码保留但**当前不可达/不工作**（`CHAOX_KEY_ENABLE=0`、`Car_Control_NonBlocking()` 无人调用）；CMake 构建通过。
 
 ## 已知问题
 

@@ -117,6 +117,10 @@ static uint8_t CrossArmed = 0;
    所以"停机后重启继续走"不成立；抬车让五路全白是唯一可靠的"继续"手段。 */
 #define CHAOX_CROSS_UNLATCH_CNT 20u      /* 20 次 × 20 ms 主循环 ≈ 400 ms 全白 */
 static uint8_t WhiteHoldCnt = 0;
+/* 丢线后先保持最后方向继续前进的容忍时间：全白持续超过它才进 MODE_LOST_BACK 后退找线 */
+#define CHAOX_LOST_FORWARD_MS 400u
+static uint32_t LostForwardTick = 0;   /* 开始容忍计时的时刻 */
+static uint8_t LostForwardActive = 0;  /* 1 = 正在容忍计时，用标志而不是 0 时间戳当哨兵 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -481,11 +485,27 @@ switch(CarMode)
 #endif
 
 	if(Lost_Flag==1)
-{
-	
-	CarMode=MODE_LOST_BACK;
-	Mode_Back_Tick=HAL_GetTick();
-}
+	{
+		/* 短暂全白：保持最后 Track_Error 继续前进；超时才进后退找线 */
+		if(!LostForwardActive)
+		{
+			LostForwardTick = HAL_GetTick();
+			LostForwardActive = 1;
+		}
+		else if(HAL_GetTick() - LostForwardTick >= CHAOX_LOST_FORWARD_MS)
+		{
+			LostForwardActive = 0;
+			CarMode = MODE_LOST_BACK;
+			Mode_Back_Tick = HAL_GetTick();
+			break;                  /* 本轮不再输出前进电机，下一轮交给 MODE_LOST_BACK */
+		}
+	}
+	else
+	{
+		/* 重新看到线：清零计时，下次丢线重新计 */
+		LostForwardActive = 0;
+		LostForwardTick = 0;
+	}
     LeftMotor(BaseSpeed - pid);
     RightMotor(BaseSpeed + pid);
 

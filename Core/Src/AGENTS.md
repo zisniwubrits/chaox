@@ -22,7 +22,7 @@
 | 掉头结束判定 | 中间传感器连续 3 次压线，且已过 500 ms | `FindLineCnt` |
 | 掉头防卡死 | 5 s 超时后强制回循迹 | `ModeTick` |
 | 掉头停车缓冲 | `HAL_Delay(80)`，阻塞 | `MODE_TURN_AROUND` |
-| 丢线 → 后退修正 | `Lost_Flag==1`；每轮先 `Track_Read()`，见线即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹；否则后退到 **400 ms** 超时（同样 40 ms 刹车） | `Mode_Back_Tick` |
+| 丢线 → 保持前进 → 后退修正 | 全白先保持最后方向前进 `CHAOX_LOST_FORWARD_MS`（400 ms），超时才进 `MODE_LOST_BACK` 后退；进入后每轮先 `Track_Read()`，见线即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹，否则后退到 **400 ms** 超时（同样 40 ms 刹车） | `LostForwardTick` / `Mode_Back_Tick` |
 | 十字路口停车（锁死） | 连续 3 次全黑置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `Motor_Stop()`+LED 常亮+`continue`，只能断电/复位 | `MODE_TRACK_FORWARD` |
 | 整机停机 | `CHAOX_RUN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时上电后超时 | `StartTick` |
 | 跟随档位（当前不可达） | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
@@ -60,7 +60,7 @@
 - `MiddleSensor`：中间 S2 压线 = 0、白底 = 1（全白/全黑按 1 处理），掉头判定用它。
 - `Track_ReadMiddleSensor()` 是另一份直接读 PD1 的实现（内部已取反），主流程没调用它。
 - `LastDirection` 由 err 符号推导（`err<0 → -1`、`err>0 → +1`），`MODE_LOST_BACK` 用它的符号选后退修正方向；这套符号与「`err>0` = 线在左」是否真正对齐**尚未实测**，改丢线回退前先确认。
-- 胶带宽 1.5–1.8 cm、五路间距 < 1 cm → **"恰好一路压线"物理上很难做到**，正常工况是 2–3 路同时压黑，`err` 多在 ±4（个别相邻组合 ±6）；配 `Kp=150`，`|err|>=3` 就可能打满 ±400 限幅（`150×4=600` 早已越界）。
+- 胶带宽 **0.75–0.9 cm（约为原 1.5–1.8 cm 的一半）**、五路间距 < 1 cm：线宽已与路距接近，单路/少数路压黑更常见（未按新线宽实测）；配 `Kp=150`，`|err|>=3` 就可能打满 ±400 限幅（`150×4=600` 早已越界）。
 
 ## motor.c — 电机输出
 

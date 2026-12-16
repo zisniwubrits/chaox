@@ -29,7 +29,7 @@
 
 ## 模式状态机
 
-`CarMode_t`：`MODE_TRACK_FORWARD`(0) → `MODE_TURN_AROUND`(1) / `MODE_LOST_BACK`(2) / `MODE_STOP`(3)，`MODE_FOLLOW`(4) 因按键屏蔽**已不可达**（`case` 是死分支，留给将来）。`MODE_TRACK_FORWARD` 在 `Track_Read()` 后判 `Track_CrossFlag`（连续 3 次全黑且 `CHAOX_CROSS_STOP=1`）⇒ `Motor_Stop()` + LED 常亮 + `continue`，**永久锁死**，只能断电/复位。丢线进 `MODE_LOST_BACK` 后每轮先采样，见线即回，超时 400 ms。切换条件与计时常量写在 `Src/main.c`，改之前先看 `Src/AGENTS.md` 里的时序表。
+`CarMode_t`：`MODE_TRACK_FORWARD`(0) → `MODE_TURN_AROUND`(1) / `MODE_LOST_BACK`(2) / `MODE_STOP`(3)，`MODE_FOLLOW`(4) 因按键屏蔽**已不可达**（`case` 是死分支，留给将来）。`MODE_TRACK_FORWARD` 在 `Track_Read()` 后判 `Track_CrossFlag`（连续 3 次全黑且 `CHAOX_CROSS_STOP=1`）⇒ `Motor_Stop()` + LED 常亮 + `continue`，**永久锁死**，只能断电/复位。丢线先保持最后方向前进 400 ms，超时才进 `MODE_LOST_BACK` 后退；进入后每轮先采样，见线即回，超时 400 ms。切换条件与计时常量写在 `Src/main.c`，改之前先看 `Src/AGENTS.md` 里的时序表。
 
 ## 编码与生成边界
 
