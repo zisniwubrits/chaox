@@ -23,7 +23,7 @@
 | 掉头防卡死 | 5 s 超时后强制回循迹 | `ModeTick` |
 | 掉头停车缓冲 | `HAL_Delay(80)`，阻塞 | `MODE_TURN_AROUND` |
 | 丢线 → 保持前进 → 后退修正 | 全白先保持最后方向前进 `CHAOX_LOST_FORWARD_MS`（400 ms），超时才进 `MODE_LOST_BACK` 后退；进入后每轮先 `Track_Read()`，见线即 `Motor_Stop()`+`HAL_Delay(40)` 回循迹，否则后退到 **400 ms** 超时（同样 40 ms 刹车） | `LostForwardTick` / `Mode_Back_Tick` |
-| 十字路口处理 | ≥3 路稳定黑连续 3 帧（十字/单侧 T）置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `MODE_JUNCTION_STOP` 停车 `CHAOX_JUNCTION_STOP_MS`（450 ms）+LED 常亮 → `MODE_JUNCTION_TURN` 原地旋转（`CHAOX_JUNCTION_TURN_DIR` 0=左/1=右，速度 `CHAOX_JUNCTION_TURN_SPEED`，名义 `CHAOX_JUNCTION_TURN_MS`）；最后 `CHAOX_JUNCTION_CONFIRM_WINDOW_MS` 窗口内中心线稳定压线且非多路黑连续 `CHAOX_JUNCTION_CONFIRM_CNT` 帧即 `Motor_Stop()`+短刹车并恢复循迹；到 `CHAOX_JUNCTION_TURN_MAX_MS` 仍未确认则 `MODE_JUNCTION_FAILED` 停车锁存（LED 常亮），没有抬车自动解锁 | `MODE_TRACK_FORWARD` / `MODE_JUNCTION_*` |
+| 十字路口处理 | ≥3 路稳定黑连续 3 帧（十字/单侧 T）置 `Track_CrossFlag` 且 `CHAOX_CROSS_STOP=1` ⇒ `MODE_JUNCTION_STOP` 停车 `CHAOX_JUNCTION_STOP_MS`（450 ms）+LED 常亮 → `MODE_JUNCTION_ADVANCE` 以 `BaseSpeed` 直行 `CHAOX_JUNCTION_ADVANCE_MS`（300 ms；转后中心线在车左→加大、在车右→减小）后先 `Motor_Stop()`+短刹车再进入 `MODE_JUNCTION_TURN`；原地持续旋转（`CHAOX_JUNCTION_TURN_DIR` 0=左/1=右，速度 `CHAOX_JUNCTION_TURN_SPEED`；名义 `CHAOX_JUNCTION_TURN_MS` 只用于打开确认窗口）；`CHAOX_JUNCTION_CONFIRM_WINDOW_MS` 窗口内中心线稳定压线且非多路黑连续 `CHAOX_JUNCTION_CONFIRM_CNT` 帧即 `Motor_Stop()`+短刹车并恢复循迹；到 `CHAOX_JUNCTION_TURN_MAX_MS` 仍未确认则 `MODE_JUNCTION_FAILED` 停车锁存（LED 常亮），没有抬车自动解锁。推进/转向期间不判路口、不进丢线逻辑，每轮 `Track_ClearCrossFlag()` | `MODE_TRACK_FORWARD` / `MODE_JUNCTION_*` |
 | 整机停机 | `CHAOX_RUN_TIMEOUT_MS`（**默认 `0u` = 关**），非 0 时上电后超时 | `StartTick` |
 | 跟随档位（当前不可达） | >15 cm 前进 / <10 cm 后退 / 其间停止，速度 180 | `MODE_FOLLOW` |
 
@@ -37,7 +37,7 @@
 
 ### 全局量约定
 
-`BaseSpeed`(400)、`back_Speed`(400，即 40% 起转门槛)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`；路口状态新增 `CrossArmTick`/`JunctionStopTick`/`JunctionTurnTick`/`JunctionSpinActive`/`JunctionConfirmCnt`（均 `main.c` 内部）。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
+`BaseSpeed`(400)、`back_Speed`(400，即 40% 起转门槛)、`FindLineCnt`、`UpEdge`/`DownEdge`/`distance`（volatile，中断里写）、`ModeTick`/`Mode_Back_Tick`/`StartTick`、`flag`；路口状态新增 `CrossArmTick`/`JunctionStopTick`/`JunctionAdvanceTick`/`JunctionTurnTick`/`JunctionSpinActive`/`JunctionConfirmCnt`（均 `main.c` 内部）。新增全局量放 `main.c` 顶部 `USER CODE BEGIN PV` 区，并在 `Core/Inc` 里给外部使用者加 `extern`。
 
 `Car_Control_NonBlocking()` 目前无人调用，改避障逻辑前先确认这一点。
 

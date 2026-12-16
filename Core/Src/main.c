@@ -39,7 +39,8 @@ typedef enum
     MODE_FOLLOW,
     MODE_JUNCTION_STOP,   /* 识别路口后停车保持（LED 亮） */
     MODE_JUNCTION_TURN,   /* 原地转向 + 出口确认 */
-    MODE_JUNCTION_FAILED  /* 转向超时未确认：安全停车并保持锁存（LED 亮） */
+    MODE_JUNCTION_FAILED, /* 转向超时未确认：安全停车并保持锁存（LED 亮） */
+    MODE_JUNCTION_ADVANCE /* 停车后先直行对齐：把靠后的旋转轴心送到路口中心 */
 }CarMode_t;
 
 CarMode_t CarMode =MODE_TRACK_FORWARD;
@@ -105,7 +106,7 @@ int flag=0;
    0 = 回到正常五路循迹行为。 */
 #define CHAOX_BOOT_SPIN_TEST 0
 /* 十字路口处理总开关：1 = 主循环里一旦锁存路口标志（≥3 路稳定黑连续 3 帧，十字/单侧 T）
-   就按下面的流程停车→原地转向→恢复循迹；0 = 关闭，忽略路口继续循迹。 */
+   就按下面的流程停车→直行对齐轴心→原地转向→恢复循迹；0 = 关闭，忽略路口继续循迹。 */
 #define CHAOX_CROSS_STOP 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
 #define CHAOX_RUN_TIMEOUT_MS 0u
@@ -122,6 +123,11 @@ static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转�
 /* ---- 十字路口转弯参数（上车标定用；改完重编，常量都在 main.c 用户可调参数区） ---- */
 /* 路口命中后停车保持时间 (ms)：先停稳并点亮 LED，约 400–500；期间不输出电机。 */
 #define CHAOX_JUNCTION_STOP_MS 450u
+/* 停车后、转向前的直行对齐时间 (ms)：底盘重心靠后时旋转轴心在车前传感器的后方，
+   直接原地转 90° 会让车头传感器落到新车道线的左侧/右侧而丢线。先以 BaseSpeed 直行
+   这段时间把旋转轴心送到路口中心，再原地转向。0 = 不对齐直接转。
+   标定：转后中心线在车左 → 加大本值；在车右 → 减小本值。300 ms 为初值。 */
+#define CHAOX_JUNCTION_ADVANCE_MS 300u
 /* 转向方向：0 = 左转（默认），1 = 右转。只改这一个数即可切换左右转。
    左转 = 左轮后退 + 右轮前进；右转 = 左轮前进 + 右轮后退，均为原地旋转。 */
 #define CHAOX_JUNCTION_TURN_DIR 0
@@ -151,6 +157,7 @@ static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转�
 #error "CHAOX_JUNCTION_TURN_MAX_MS must be >= CHAOX_JUNCTION_TURN_MS"
 #endif
 static uint32_t JunctionStopTick = 0;    /* 进入路口停车状态的时刻 */
+static uint32_t JunctionAdvanceTick = 0; /* 开始直行对齐的时刻 */
 static uint32_t JunctionTurnTick = 0;    /* 开始原地转向的时刻 */
 static uint8_t JunctionSpinActive = 0;   /* 1 = 正在原地旋转，直到出口确认或超时才停 */
 static uint8_t JunctionConfirmCnt = 0;   /* 出口确认连续计数 */
@@ -618,7 +625,7 @@ break;
 
 case MODE_JUNCTION_STOP:
 {
-    /* 路口命中后停车保持：先 Motor_Stop() 停稳并保持 LED 常亮，等 CHAOX_JUNCTION_STOP_MS 后进入转向。
+    /* 路口命中后停车保持：先 Motor_Stop() 停稳并保持 LED 常亮，等 CHAOX_JUNCTION_STOP_MS 后进入直行对齐。
        期间继续 Track_Read() 保持滤波历史连续，但路口标志每轮清掉，避免残留。 */
     Motor_Stop();
     HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
@@ -627,6 +634,25 @@ case MODE_JUNCTION_STOP:
 
     if(HAL_GetTick() - JunctionStopTick >= CHAOX_JUNCTION_STOP_MS)
     {
+        /* 停车结束：先直行一段做轴心对齐，再进入原地转向 */
+        JunctionAdvanceTick = HAL_GetTick();
+        CarMode = MODE_JUNCTION_ADVANCE;
+    }
+    break;
+}
+
+case MODE_JUNCTION_ADVANCE:
+{
+    /* 停车后直行对齐：让旋转轴心靠近路口中心，转向后中心探头才落得到新车道线上。
+       期间不判路口、不进丢线逻辑；时间到先刹车，再开始原地转向。 */
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+    Track_Read();
+    Track_ClearCrossFlag();
+
+    if(HAL_GetTick() - JunctionAdvanceTick >= CHAOX_JUNCTION_ADVANCE_MS)
+    {
+        Motor_Stop();
+        HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
         /* 转向开始：复位出口确认与历史计时，转向期间不进入丢线后退逻辑 */
         JunctionTurnTick = HAL_GetTick();
         JunctionSpinActive = 1;
@@ -635,6 +661,11 @@ case MODE_JUNCTION_STOP:
         LostForwardTick = 0;
         FindLineCnt = 0;
         CarMode = MODE_JUNCTION_TURN;
+    }
+    else
+    {
+        LeftMotor(BaseSpeed);
+        RightMotor(BaseSpeed);
     }
     break;
 }

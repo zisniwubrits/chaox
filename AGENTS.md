@@ -1,6 +1,6 @@
 # chaox — STM32G474 循迹避障小车
 
-STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹（避障与跟随代码保留，当前未接入/不可达）+ 掉头、丢线后退、路口识别后停车→原地约 90° 转向→恢复循迹（方向可编译期选择，默认左转）。
+STM32G474VETx（LQFP100，512K FLASH / 128K RAM），裸机 HAL。CubeMX 生成外设骨架，`Core/` 里是手写运动控制：五路灰度循迹（避障与跟随代码保留，当前未接入/不可达）+ 掉头、丢线后退、路口识别后停车→直行对齐轴心→原地约 90° 转向→恢复循迹（方向可编译期选择，默认左转）。
 
 ## 构建与验证
 
@@ -11,7 +11,7 @@ cmake --preset Debug          # 首次，或改了 CMake 文件之后
 cmake --build build/Debug     # 增量构建，产物 build/Debug/chaox.elf
 ```
 
-以退出码 0 且出现 `Linking C executable chaox.elf` 为完成标准，链接时会打印占用：**FLASH 19512 B（text 19472 + data 40）、RAM 1920 B**（链接器口径，GCC 13.3.1；`arm-none-eabi-size` 的 `data 40 + bss 1888` = 1928 B，多算的 8 B 是 `.init_array`/`.fini_array`，实占 FLASH）。`CHAOX_SMOKE_TEST=0` 时不含 6 段上电诊断序列。编码相关告警不是失败。
+以退出码 0 且出现 `Linking C executable chaox.elf` 为完成标准，链接时会打印占用：**FLASH 19620 B（text 19580 + data 40）、RAM 1920 B**（链接器口径，GCC 13.3.1；`arm-none-eabi-size` 的 `data 40 + bss 1888` = 1928 B，多算的 8 B 是 `.init_array`/`.fini_array`，实占 FLASH）。`CHAOX_SMOKE_TEST=0` 时不含 6 段上电诊断序列。编码相关告警不是失败。
 
 `STM32G474XX_FLASH.ld` 里 4 处段属性 `(READONLY)` **已被删掉**（`.ARM.extab` / `.preinit_array` / `.init_array` / `.fini_array`）：该属性要 binutils ≥ 2.39，老的 10.3.1（ld 2.36.1）会报 `non constant or forward reference address expression`。删掉后布局不受影响（本工程没有 `.ARM.extab`/`.ARM.exidx` 输入节），换回 13.3.1 也照样能编，**不要"顺手"加回去**。
 
