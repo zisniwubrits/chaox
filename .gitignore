@@ -36,3 +36,5 @@ desktop.ini
 *.log
 *.tmp
 build.log
+# ---- 本地私有资料（不同步） ----
+private/
