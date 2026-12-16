@@ -101,7 +101,7 @@ int flag=0;
    1 = 上电后左轮后退 + 右轮前进，等幅绕两轮中点持续原地左转，直到断电（主循环状态机不执行）；
    0 = 回到正常五路循迹行为。 */
 #define CHAOX_BOOT_SPIN_TEST 0
-/* 十字路口识别停车开关：1 = 主循环里一旦锁存路口标志（连续 3 次稳定全黑，十字/横线）
+/* 十字路口识别停车开关：1 = 主循环里一旦锁存路口标志（≥3 路稳定黑连续 3 帧，十字/单侧 T）
    就 Motor_Stop() 并锁死；0 = 关闭，忽略路口继续循迹。 */
 #define CHAOX_CROSS_STOP 1
 /* run timeout (ms): 0 = off; non-zero = force stop after that long since init */
@@ -109,7 +109,7 @@ int flag=0;
 /* tracking-mode max duration (ms): 0 = off; non-zero = force turn-around */
 #define CHAOX_TURN_TIMEOUT_MS 0u
 /* 起步免疫：复位/上电后先不判路口，避免"车压在横带上上电 → 立刻判路口 → 永久锁死起不来"。
-   离开全黑区域（或超过 CHAOX_CROSS_ARM_MS 兜底）后才武装路口判定。 */
+   离开路口区域（瞬时 <3 路压黑，或超过 CHAOX_CROSS_ARM_MS 兜底）后才武装路口判定。 */
 #define CHAOX_CROSS_ARM_MS 3000u
 static uint8_t CrossArmed = 0;
 /* 抬车解锁：路口锁存后，五路全白（把车抬离地面/横带）连续保持足够次数即解除锁存，不必复位。
@@ -441,15 +441,15 @@ switch(CarMode)
     Track_Read();
 
 #if CHAOX_CROSS_STOP
-    /* 起步免疫期：还没武装前，丢弃任何路口判定，直到车离开全黑区域或超时兜底 */
+    /* 起步免疫期：还没武装前，丢弃任何路口判定，直到车离开路口区域（瞬时 <3 路压黑）或超时兜底 */
     if(!CrossArmed)
     {
         Track_ClearCrossFlag();
-        if(Track_IsAllBlack() == 0 || (HAL_GetTick() - StartTick) > CHAOX_CROSS_ARM_MS)
+        if(Track_IsJunctionPattern() == 0 || (HAL_GetTick() - StartTick) > CHAOX_CROSS_ARM_MS)
             CrossArmed = 1;
     }
 
-    /* 十字路口停车（锁死）：五路全黑即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出。
+    /* 十字路口停车（锁死）：≥3 路稳定黑连续 3 帧（十字/单侧 T）即 Motor_Stop() 并点亮 LED，此后不再执行任何运动输出。
        解锁出口只有两条：本处"抬车（五路全白持续 ≈400 ms）"自动解锁，或断电/复位。
        位置：Track_Read() 之后、任何 LeftMotor()/RightMotor() 之前，避免识别当轮再动一次。
        continue 的目标是外层 while(1)（switch 不是循环）。 */
