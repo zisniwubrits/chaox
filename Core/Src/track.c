@@ -31,15 +31,19 @@ int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
 static uint8_t LostCnt = 0;
 
 
-/* 十字路口识别标志：1 = 检测到五路全黑，只能由 Track_ClearCrossFlag() 清除 */
+/* 路口识别标志：1 = 检测到 ≥3 路稳定黑（十字/单侧 T），只能由 Track_ClearCrossFlag() 清除 */
 uint8_t Track_CrossFlag = 0;
 
-/* 连续全黑帧计数：仅在全黑帧累加，正常帧清零 */
+/* 连续路口帧计数：仅在 ≥3 路稳定黑帧累加，正常帧/全白帧清零 */
 static uint8_t Track_CrossCnt = 0;
 
-/* 连续多少次稳定全黑判为十字路口：必须是**连续**帧，中间只要夹了一帧全白或正常帧就重新计数。
-   实测取 2 时，相隔很远的两次孤立全黑会凑满计数并锁存，正好压线的正常循迹也会被误判成路口，故提到 3。 */
+/* 连续多少帧 ≥3 路稳定黑判为路口：必须是**连续**帧，中间只要夹了一帧全白或正常帧就重新计数。
+   线宽只有 0.75–0.9 cm，正常循迹只压 1–2 路；任意至少 3 路压黑即视为十字/单侧 T 字横带（车身偏转时也可能触发）。
+   实测取 2 时，相隔很远的两次孤立黑帧会凑满计数并锁存，故提到 3。 */
 #define TRACK_CROSS_CNT 3
+
+/* 五路中至少 3 路稳定黑即视为横向黑带（十字/单侧 T 字路口） */
+#define TRACK_CROSS_MIN 3
 
 /* 读第 idx 路探头的原始电平：1 白底，0 黑线 */
 static uint8_t Track_ReadRaw(uint8_t idx)
@@ -55,7 +59,7 @@ static uint8_t Track_ReadRaw(uint8_t idx)
 }
 
 
-/* 瞬时判断：五路当前是否同时压黑。用于起步免疫期，不走 Track_Filter。
+/* 瞬时判断：五路当前是否同时压黑。保留但不再用于起步免疫（改用 Track_IsJunctionPattern），不走 Track_Filter。
    返回 1 = 五路全黑，0 = 至少一路是白。取反逻辑沿用 Track_ReadRaw 的约定（0 = 检测到黑）。 */
 uint8_t Track_IsAllBlack(void)
 {
@@ -66,6 +70,23 @@ uint8_t Track_IsAllBlack(void)
             return 0;   /* 有一路是白 */
     }
     return 1;
+}
+
+
+/* 瞬时路口判据（不走滤波）：五路中黑的路数 ≥ TRACK_CROSS_MIN 返回 1，否则 0。
+   用于起步免疫：压在横带/十字/单侧 T 上上电时先不武装路口判定。约定沿用 Track_ReadRaw（0 = 检测到黑）。 */
+uint8_t Track_IsJunctionPattern(void)
+{
+    uint8_t i;
+    uint8_t black = 0;
+
+    for(i = 0; i < TRACK_NUM; i++)
+    {
+        if(Track_ReadRaw(i) == 0)
+            black++;
+    }
+
+    return (black >= TRACK_CROSS_MIN) ? 1 : 0;
 }
 
 
@@ -147,14 +168,15 @@ void Track_Read(void)
         return;
     }
 
-    if(BlackCnt == TRACK_NUM)
+    if(BlackCnt >= TRACK_CROSS_MIN)
     {
-        /* 全黑：横线或宽线，误差沿用上一次的结果 */
+        /* 任意至少 3 路压黑：十字/单侧 T 字横向黑带（车身偏转时也可能触发），误差沿用上一次的结果；
+           正常循迹线宽只压 1–2 路，不会进这里 */
         LostCnt = 0;
         Lost_Flag = 0;
         MiddleSensor = 1;
 
-        /* 十字路口判定：连续 TRACK_CROSS_CNT 次全黑即置位，之后锁存 */
+        /* 路口判定：连续 TRACK_CROSS_CNT 帧 ≥3 路稳定黑即置位，之后锁存 */
         if(Track_CrossCnt < 0xFF)
             Track_CrossCnt++;
 
@@ -164,7 +186,7 @@ void Track_Read(void)
         return;
     }
 
-    /* 正常帧（非全黑、非全白）：连续全黑计数清零 */
+    /* 正常帧（1–2 路压黑，非全白）：连续路口计数清零 */
     Track_CrossCnt = 0;
 
     LostCnt = 0;
