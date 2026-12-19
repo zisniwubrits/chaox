@@ -81,14 +81,18 @@
 
 ### 2.1 Arduino socket（J37 / J35 / J10 / J36）
 
+官方 Figure 34 的 Arduino UART 接法（USB-UART 的 TX 接 J37 序1，RX 接序2）：
+
+![官方 Arduino UART 测试接线（指南 p46；PDF 第49页）](RA6000-EVK-assets/arduino-uart-test-wiring.png)
+
 官方原文：“RA6000 series EVK provides similar Arduino socket for some external I/O card or module…”；“RA6000MB provides a DC jack for Arduino Vin (7V). This pin is an output pin to provide I/O card power (7V). Arduino Vin don't provide power (3.3V and 5V) to RA6000MB. The power (3.3V and 5V) of RA6000MB is from mini USB.”
 
 **J37（1×8，数字口一侧；Figure 7 自上而下）**
 
 | 序 | 信号（官方原词） | 说明 |
 |---:|---|---|
-| 1 | Arduino UART RX | 接 SC16IS752 UART A；对外部 Arduino/STM32 而言是它的 RX |
-| 2 | Arduino UART TX | 接 SC16IS752 UART A；对端 TX |
+| 1 | Arduino UART RX | SC16IS752 UART A 的 RX 输入；外部主机的 TX 接此脚（官方 Figure 34 的接法） |
+| 2 | Arduino UART TX | SC16IS752 UART A 的 TX 输出；外部主机的 RX 接此脚 |
 | 3 | 752 GPIO 1 | SC16IS752 的 GPIO1 |
 | 4 | 9672 GPIO 5 | PCA9672 的 GPIO5（I2C 扩展） |
 | 5 | 752 GPIO 0 | SC16IS752 的 GPIO0 |
@@ -364,15 +368,15 @@
 
 ```
 小车 5V/1A 降压 ──► RA6000 外部供电 USB 口（5V + GND，与 STM32 共地）
-STM32G474 USART TX ──► J37 序1 “Arduino UART RX”（SC16IS752 UART A 的 RX）
-STM32G474 USART RX ◄── J37 序2 “Arduino UART TX”（SC16IS752 UART A 的 TX）
+STM32G474 USART TX ──► J37 序1 “Arduino UART RX”（SC16IS752 UART A 的 RX 输入）
+STM32G474 USART RX ◄── J37 序2 “Arduino UART TX”（SC16IS752 UART A 的 TX 输出）
 GND ── GND（必须共地）
 ```
 
 - **先确认电平**：3.3V TTL；HX6537 PIF IO 的 VIH≈0.7×3.3≈2.31V，STM32 的 3.3V 输出满足。不要用 5V 推挽直接灌入；不要给 Arduino socket 的 5V/3.3V 脚反向供电。
 - **固件前提**：RA6000 上电后跑的是 HX6537 的固件。原厂 SDK 的 `Lab1_ArduinoUART` 只是把 Arduino UART 收到的字符回显到 USB；**没有“识别结果协议”**。要当小车视觉传感器，需要改 HX6537 固件：初始化摄像头 → 跑你的算法 → 通过 SC16IS752 UART A 发帧（例如 `#L,<x>,<y>\n` 或二进制帧）→ STM32 解析。
 - **波特率**：SC16IS752 的 UART 波特率由 HX6537 固件通过 SPI 配置；两边约定一致（如 115200 8N1）。原厂示例没有给 Arduino UART 的默认波特率，需在你自己的固件里设置并实测。
-- **方向**：J37 序1 标 “Arduino UART RX”，即对端（Arduino/STM32）的 RX；所以 STM32 TX 接它、STM32 RX 接序2。接反不会烧，但无数据；可用串口回环先确认。
+- **方向**：官方 Figure 34 中 USB-UART 的 TX 接 J37 序1（标 “Arduino UART RX”），USB-UART 的 RX 接序2；所以 **STM32 TX → 序1、STM32 RX ← 序2**。接反不会烧，但无数据；可用串口回环先确认。
 - **引脚顺序的物理确认**：官方 Figure 7 只给“自上而下”的顺序。照片里 J37 实物没有可读 pin1 标记；请按 §7 用万用表确认 J37 哪一端是序1（Arduino UART RX）。如果懒得量，先用示波器/串口看 HX6537 启动后用 `Lab1_ArduinoUART` 回显试探，**不要凭排母位置猜**。
 
 ### 6.2 备选接口（可行但更麻烦）
