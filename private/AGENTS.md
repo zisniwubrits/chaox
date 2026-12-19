@@ -7,6 +7,8 @@
 | 文件 | 内容 |
 |---|---|
 | `V2=底板原理图.pdf` | V2 底板原理图：供电、电机驱动、灰度传感器与超声接口的接线依据 |
+| `RA6000-EVK-Designers-Guide-RA2.pdf` | Radicom RA6000-EVK Designer's Guide（RRD2Z50-210930001-A02-G1b，RA2 版）：Arduino/External Module/JTAG/FPC 引脚表、供电与烧录模式；实物为 RA3，引脚顺序需实测核对 |
+| `HX6537-A-datasheet-v01.pdf` | Himax HX6537-A（WE-I Plus）数据手册 v01：400MHz ARC EM9D、2MB SRAM/Flash、GPIO/ADC 电平与封装引脚 |
 
 ## 规则
 
