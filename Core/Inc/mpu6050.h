@@ -1,0 +1,115 @@
+#ifndef __MPU6050_H
+#define __MPU6050_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include "main.h"
+
+/*
+ * MPU6050 六轴惯性测量单元驱动（基于 STM32G474 I2C1 / hi2c1）。
+ *
+ * 硬件引脚（见 Core/Src/i2c.c）：
+ *   PA15 -> I2C1_SCL
+ *   PB7  -> I2C1_SDA
+ *
+ * 默认器件配置：
+ *   - 7 位 I2C 地址：0x68（AD0 接地；HAL 8 位地址为 0x68 << 1）
+ *   - 时钟源：PLL with X-axis gyro reference（PWR_MGMT_1 = 0x01）
+ *   - DLPF：~44 Hz（CONFIG = 0x03，滤除电机震动）
+ *   - 采样率：100 Hz（SMPLRT_DIV = 0x09，匹配 10 ms 控制节拍）
+ *   - 陀螺仪量程：±500 °/s（GYRO_CONFIG = 0x08，65.5 LSB/(°/s)）
+ *   - 加速度量程：±2g（ACCEL_CONFIG = 0x00，16384 LSB/g）
+ */
+
+/* 可覆写配置宏 */
+#ifndef MPU6050_I2C_ADDR
+#define MPU6050_I2C_ADDR                (0x68U << 1) /* HAL 8 位设备地址（默认 7 位 0x68） */
+#endif
+
+#ifndef MPU6050_I2C_TIMEOUT_MS
+#define MPU6050_I2C_TIMEOUT_MS          10U          /* 单次 I2C 传输超时（ms） */
+#endif
+
+#ifndef MPU6050_GZ_DEADBAND_DPS
+#define MPU6050_GZ_DEADBAND_DPS         0.15f        /* Z 轴陀螺仪积分死区（°/s） */
+#endif
+
+#ifndef MPU6050_MAX_DT_S
+#define MPU6050_MAX_DT_S                0.1f         /* 航向积分单步最大 dt 限幅（s） */
+#endif
+
+#ifndef MPU6050_CALIB_DEFAULT_SAMPLES
+#define MPU6050_CALIB_DEFAULT_SAMPLES   200U         /* 零偏校准默认采样次数 */
+#endif
+
+#ifndef MPU6050_CALIB_DEFAULT_INTERVAL_MS
+#define MPU6050_CALIB_DEFAULT_INTERVAL_MS 5U         /* 零偏校准默认采样间隔（ms） */
+#endif
+
+/* 常用寄存器地址 */
+#define MPU6050_REG_SMPLRT_DIV          0x19U
+#define MPU6050_REG_CONFIG              0x1AU
+#define MPU6050_REG_GYRO_CONFIG         0x1BU
+#define MPU6050_REG_ACCEL_CONFIG        0x1CU
+#define MPU6050_REG_ACCEL_XOUT_H        0x3BU
+#define MPU6050_REG_GYRO_ZOUT_H         0x47U
+#define MPU6050_REG_PWR_MGMT_1          0x6BU
+#define MPU6050_REG_WHO_AM_I            0x75U
+
+/* 默认接受的 WHO_AM_I 值 */
+#define MPU6050_WHO_AM_I_68             0x68U
+#define MPU6050_WHO_AM_I_69             0x69U
+
+/* 量程灵敏度常量 */
+#define MPU6050_ACCEL_SENS_2G           16384.0f     /* LSB/g（±2g） */
+#define MPU6050_GYRO_SENS_500DPS        65.5f        /* LSB/(°/s)（±500 °/s） */
+
+/* 传感器物理量与航向角数据 */
+typedef struct
+{
+    float ax_g;     /* X 轴加速度（g） */
+    float ay_g;     /* Y 轴加速度（g） */
+    float az_g;     /* Z 轴加速度（g） */
+    float gx_dps;   /* X 轴角速度（°/s） */
+    float gy_dps;   /* Y 轴角速度（°/s） */
+    float gz_dps;   /* Z 轴角速度（去零偏，°/s） */
+    float temp_c;   /* 片内温度（°C） */
+    float yaw_deg;  /* 连续展开航向角（°，逆时针为正，取决于器件安装方向） */
+} MPU6050_Data_t;
+
+/* 驱动通信与校准统计状态 */
+typedef struct
+{
+    uint32_t read_ok;      /* 累计成功读取帧数 */
+    uint32_t i2c_errors;   /* 累计 I2C 读写错误次数 */
+    uint32_t last_ok_tick; /* 最近一次读取成功时的 HAL_GetTick() */
+    uint8_t  who_am_i;     /* 最近一次读到的 WHO_AM_I 寄存器值 */
+    uint8_t  calibrated;   /* 1 = 已完成 Z 轴零偏校准或手动设置零偏 */
+} MPU6050_Stats_t;
+
+HAL_StatusTypeDef MPU6050_ReadWhoAmI(uint8_t *who_am_i);
+HAL_StatusTypeDef MPU6050_Init(void);
+
+HAL_StatusTypeDef MPU6050_CalibrateGyroZ(uint16_t samples, uint16_t interval_ms);
+void MPU6050_SetGyroZBias(float bias_dps);
+float MPU6050_GetGyroZBias(void);
+
+HAL_StatusTypeDef MPU6050_Update(void);
+HAL_StatusTypeDef MPU6050_UpdateDt(float dt_s);
+
+void MPU6050_ResetYaw(float yaw_deg);
+float MPU6050_GetYaw(void);
+float MPU6050_GetYawWrapped(void);
+float MPU6050_AngleDiff(float target_deg, float current_deg);
+
+void MPU6050_GetData(MPU6050_Data_t *out_data);
+void MPU6050_GetStats(MPU6050_Stats_t *out_stats);
+uint8_t MPU6050_IsOnline(uint32_t timeout_ms);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __MPU6050_H */

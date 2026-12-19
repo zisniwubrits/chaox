@@ -44,11 +44,12 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # 用户手写模块：电机驱动、循迹、PID、视觉串口
+    # 用户手写模块：电机驱动、循迹、PID、视觉串口、MPU6050
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/motor.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/track.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/PID.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/vision_uart.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/mpu6050.c
 )
 
 # Add include paths
