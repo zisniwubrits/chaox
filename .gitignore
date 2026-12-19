@@ -41,3 +41,6 @@ private/
 
 # ---- 本地文档（Word 文件与锁文件不入库）----
 *.docx
+
+# ---- STM32CubeIDE / VS Code 扩展生成的本地状态 ----
+.settings/
