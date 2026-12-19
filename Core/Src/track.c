@@ -25,7 +25,7 @@ static const int8_t Track_Weight[TRACK_NUM] = {2, 1, 0, -1, -2};
 /* 每路一份历史，0xFF 表示"一直是白"，逐步移位用来消抖 */
 static uint8_t Track_History[TRACK_NUM] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
-int8_t LastDirection = 0;   /* -1 左, 1 右 */
+int8_t LastDirection = 0;   /* +1 线在左（左弯）, -1 线在右（右弯） */
 int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
 
 static uint8_t LostCnt = 0;
@@ -122,7 +122,7 @@ static uint8_t Track_Filter(uint8_t level, uint8_t *history)
 }
 
 
-void Track_Read(void)
+uint8_t Track_Read(void)
 {
     uint8_t f[TRACK_NUM];
     uint8_t i;
@@ -139,7 +139,7 @@ void Track_Read(void)
     for(i = 0; i < TRACK_NUM; i++)
     {
         if(f[i] == 2)
-            return;
+            return 0;
     }
 
     for(i = 0; i < TRACK_NUM; i++)
@@ -154,7 +154,8 @@ void Track_Read(void)
     if(BlackCnt == 0)
     {
         /* 全白：丢线，误差沿用上一次的结果 */
-        LostCnt++;
+        if(LostCnt < 0xFFU)
+            LostCnt++;
 
         if(LostCnt >= 3)
             Lost_Flag = 1;
@@ -165,7 +166,7 @@ void Track_Read(void)
         Track_CrossCnt = 0;
 
         MiddleSensor = 1;
-        return;
+        return 1;
     }
 
     if(BlackCnt >= TRACK_CROSS_MIN)
@@ -183,7 +184,7 @@ void Track_Read(void)
         if(Track_CrossCnt >= TRACK_CROSS_CNT)
             Track_CrossFlag = 1;
 
-        return;
+        return 1;
     }
 
     /* 正常帧（1–2 路压黑，非全白）：连续路口计数清零 */
@@ -224,6 +225,8 @@ void Track_Read(void)
         LastDirection = -1;
     else if(err > 0)
         LastDirection = 1;
+
+    return 1;
 }
 
 
@@ -240,6 +243,17 @@ uint8_t Track_ReadMiddleSensor(void)
 /* 清除十字路口标志：锁存只能由外部显式调用本函数解除 */
 void Track_ClearCrossFlag(void)
 {
+    Track_CrossFlag = 0;
+    Track_CrossCnt = 0;
+}
+
+
+/* 复位循迹动态状态：切回循迹模式时调用，清零误差、丢线与路口锁存计数 */
+void Track_ResetState(void)
+{
+    Track_Error = 0;
+    Lost_Flag = 0;
+    LostCnt = 0;
     Track_CrossFlag = 0;
     Track_CrossCnt = 0;
 }

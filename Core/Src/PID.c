@@ -9,11 +9,18 @@
 float Kp = 60.0f;
 float Ki = 0.0f;
 float Kd = 10.0f;
+
+static float last_error = 0.0f;
+static float integral = 0.0f;
+
+void PID_Reset(void)
+{
+    integral = 0.0f;
+    last_error = 0.0f;
+}
+
 float PID_Calc(float error)
 {
-    static float last_error = 0;
-    static float integral = 0;
-
     integral += error;
 
     if(integral > 50)
@@ -28,10 +35,12 @@ float PID_Calc(float error)
           + Kd * (error - last_error);
 
     last_error = error;
-if(output > PID_OUT_LIMIT)
-    output = PID_OUT_LIMIT;
 
-if(output < -PID_OUT_LIMIT)
-    output = -PID_OUT_LIMIT;
+    if(output > PID_OUT_LIMIT)
+        output = PID_OUT_LIMIT;
+
+    if(output < -PID_OUT_LIMIT)
+        output = -PID_OUT_LIMIT;
+
     return output;
 }

@@ -78,9 +78,11 @@ volatile uint32_t DownEdge = 0;
 volatile float distance = 0;
 volatile uint8_t UpEdgeValid = 0;
 volatile uint8_t NewData = 0;
-uint8_t distanceReady = 0; // �״β���־
+uint8_t distanceReady = 0; /* 首次测距完成标志 */
 uint32_t ModeTick = 0;
 uint32_t Mode_Back_Tick = 0;
+/* 超声波测距与旧避障逻辑开关：0 = 关闭（默认，避免每 20 ms 忙等 15 us 并误翻转 PB15）；1 = 启用 */
+#define CHAOX_ULTRASONIC_ENABLE 0u
 /* 按键/跟随模式开关：板上 PE1 悬空且未装按键，实测会被随机电平当成"按下"而误切 MODE_FOLLOW 并刹死整车。
    0 = 完全禁用按键处理与 FOLLOW 切换（当前硬件正确值）；1 = 保留原行为（将来焊上按键再用）。 */
 #define CHAOX_KEY_ENABLE 0
@@ -167,6 +169,7 @@ static uint8_t JunctionConfirmCnt = 0;   /* 出口确认连续计数 */
 #define CHAOX_LOST_FORWARD_MS 400u
 static uint32_t LostForwardTick = 0;   /* 开始容忍计时的时刻 */
 static uint8_t LostForwardActive = 0;  /* 1 = 正在容忍计时，用标志而不是 0 时间戳当哨兵 */
+static uint32_t LastTrackTick = 0;     /* 上次执行 Track_Read() 的 ms 节拍，保证固定 1 ms 采样 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -194,11 +197,12 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         UpEdgeValid = 0;
         NewData = 1;
         DistanceTick = HAL_GetTick();     /* 记录回波时刻，供过期判定 */
-        distanceReady = 1; // ���յ���Ч���
+        distanceReady = 1; /* 已收到有效回波 */
     }
 }
 
-/* ������TRIG������ÿ20msһ�� */
+#if CHAOX_ULTRASONIC_ENABLE
+/* 超声波 TRIG 触发：每 20 ms 一次 */
 void HC_SR04_NonBlocking(void)
 {
     static uint32_t lastTrig = 0;
@@ -207,23 +211,22 @@ void HC_SR04_NonBlocking(void)
     {
         lastTrig = now;
         HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_SET);
-        for(volatile int i=0;i<300;i++); // ��΢��ʱԼ15us
+        for(volatile int i=0;i<300;i++); /* 粗略延时约 15 us */
         HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_RESET);
     }
 }
 
-/* ��������ѭ������ */
+/* 非阻塞避障主循环控制 */
 void Car_Control_NonBlocking(void)
 {
     static uint32_t backStart = 0;
     static uint8_t backing = 0;
 
-    if(!distanceReady) return; // δ�յ���һ����Ч���
+    if(!distanceReady) return; /* 未收到第一帧有效回波 */
 
-    // ���������߼�
+    /* 近距触发倒车逻辑 */
     if(!backing && distance < 10.0f)
     {
-	
         backing = 1;
         backStart = HAL_GetTick();
         Motor_Stop();
@@ -231,37 +234,38 @@ void Car_Control_NonBlocking(void)
         RightMotor_Back(back_Speed);
     }
 
-    // ƽ������ + �ָ�ǰ��
+    /* 分段后退 + 停止 + 恢复前进 */
     if(backing)
     {
         uint32_t elapsed = HAL_GetTick() - backStart;
 
-        if(elapsed < 200) // ����200ms
+        if(elapsed < 200) /* 后退 200 ms */
         {
             LeftMotor_Back(back_Speed);
             RightMotor_Back(back_Speed);
         }
-        else if(elapsed < 500) // 停止300ms
+        else if(elapsed < 500) /* 停止 300 ms */
         {
             Motor_Stop();
         }
-        else if(elapsed < 700) // ǰ��200ms
+        else if(elapsed < 700) /* 前进 200 ms */
         {
             LeftMotor(BaseSpeed);
             RightMotor(BaseSpeed);
         }
         else
         {
-            backing = 0; // ���˶������
+            backing = 0; /* 倒车动作完成 */
         }
     }
 
-    // LED����
+    /* LED 距离指示 */
     if(distance >= 10.0f && distance <= 15.0f)
         HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
     else
         HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
 }
+#endif
 
 /* USER CODE END PFP */
 
@@ -332,14 +336,16 @@ int main(void)
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
 
+  /* 启动 PWM 前先预置刹车态（方向脚全高 + CCR=PWM_MAX），消除上电反向满速毛刺 */
+  Motor_Stop();
   HAL_TIM_Base_Start(&htim15);
   HAL_TIM_IC_Start_IT(&htim15, TIM_CHANNEL_1);
   HAL_TIM_IC_Start_IT(&htim15, TIM_CHANNEL_2);
-HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_1);
-HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_3);
+  HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_3);
 
-HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2);
-HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
+  HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
 /* ---- 上电极性诊断：6 段。顺序 1=左前100% 2=左前60% 3=左后60% 4=右前100% 5=右前60% 6=右后60% ---- */
 #if CHAOX_SMOKE_TEST
     Motor_Stop();
@@ -401,6 +407,7 @@ HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
 ModeTick = HAL_GetTick();
     StartTick = HAL_GetTick();
     CrossArmTick = HAL_GetTick();   /* 上电起始免疫以此刻为相对计时起点 */
+    LastTrackTick = HAL_GetTick() - 1u; /* 进主循环首轮即可采样，之后固定每 1 ms 一次 */
 #if CHAOX_BOOT_SPIN_TEST
     /* 上电原地左转测试（临时）：左轮后退 + 右轮前进，等幅 => 绕两轮中点左转，
        半径的理论下限是左右轮间距的一半。无限循环到断电，主循环状态机不执行。 */
@@ -461,17 +468,31 @@ ModeTick = HAL_GetTick();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if CHAOX_ULTRASONIC_ENABLE
 		HC_SR04_NonBlocking();
-		float pid = PID_Calc(Track_Error);
+#endif
+		uint32_t nowTick = HAL_GetTick();
+		uint8_t trackSampleDue = 0u;
+		if(nowTick != LastTrackTick)
+		{
+			LastTrackTick = nowTick;
+			trackSampleDue = 1u;
+		}
 #if CHAOX_KEY_ENABLE
 uint8_t keyState = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_1);
 if(keyState == 0 && LastKeyState == 1)  // 检测按键下降沿
 {
-    FollowFlag = !FollowFlag;  	// 切换模
+    FollowFlag = !FollowFlag;  	// 切换模式
     if(FollowFlag)
         CarMode = MODE_FOLLOW;
     else
+    {
+        Track_ResetState();
+        PID_Reset();
+        LostForwardActive = 0;
+        LostForwardTick = 0;
         CarMode = MODE_TRACK_FORWARD;
+    }
 		flag=1;
 }
 LastKeyState = keyState;
@@ -486,8 +507,8 @@ if(CarMode != MODE_STOP&&flag==0)
 switch(CarMode)
 {
 	case MODE_TRACK_FORWARD:
-
-    Track_Read();
+{
+    uint8_t trackUpdated = trackSampleDue ? Track_Read() : 0u;
 
 #if CHAOX_CROSS_STOP
     /* 起步/转向后免疫期：还没武装前，丢弃任何路口判定。
@@ -527,6 +548,7 @@ switch(CarMode)
 		else if(HAL_GetTick() - LostForwardTick >= CHAOX_LOST_FORWARD_MS)
 		{
 			LostForwardActive = 0;
+			LostForwardTick = 0;
 			CarMode = MODE_LOST_BACK;
 			Mode_Back_Tick = HAL_GetTick();
 			break;                  /* 本轮不再输出前进电机，下一轮交给 MODE_LOST_BACK */
@@ -538,8 +560,13 @@ switch(CarMode)
 		LostForwardActive = 0;
 		LostForwardTick = 0;
 	}
-    LeftMotor(BaseSpeed - pid);
-    RightMotor(BaseSpeed + pid);
+
+    if(trackUpdated)
+    {
+        float pid = PID_Calc((float)Track_Error);
+        LeftMotor((int16_t)(BaseSpeed - pid));
+        RightMotor((int16_t)(BaseSpeed + pid));
+    }
 
     if(CHAOX_TURN_TIMEOUT_MS != 0u && HAL_GetTick()-ModeTick > CHAOX_TURN_TIMEOUT_MS)
     {
@@ -547,32 +574,40 @@ switch(CarMode)
 			ModeTick = HAL_GetTick();
     }
 
-break;
+    break;
+}
 
 case MODE_LOST_BACK:
-		/* 后退期间继续采样：重新看到线就立刻退出，不必干等超时。
+		/* 后退期间继续按 1 ms 节拍采样：重新看到线就立刻退出，不必干等超时。
 		   原来只在前进态采样，全白时"后退→前进→又全白"会无限循环，车永远挪不动。 */
-		Track_Read();
-		/* 倒车期间的采样不参与路口判定：倒车擦过横线不应把整车锁死 */
-		Track_ClearCrossFlag();
+		if(trackSampleDue)
+		{
+			Track_Read();
+			/* 倒车期间的采样不参与路口判定：倒车擦过横线不应把整车锁死 */
+			Track_ClearCrossFlag();
+		}
 
 		if(Lost_Flag == 0)      /* 已重新看到线：立即回到循迹 */
 		{
 			Motor_Stop();
 			HAL_Delay(40);      /* 倒车→正转之间保持 40 ms 刹车，避免 H 桥瞬间换向 */
+			Track_ResetState();
+			PID_Reset();
+			LostForwardActive = 0;
+			LostForwardTick = 0;
 			FindLineCnt = 0;
 			CarMode = MODE_TRACK_FORWARD;
 			break;
 		}
-		if(LastDirection < 0)
+		if(LastDirection > 0)
 {
-    // 左弯丢线 → 后退时向左修（左慢右快；400 = 40% 是起转门槛，低于它会堵转）
+    /* 左弯丢线（线在左）→ 后退时左后慢、右后快，车尾向右摆、车头向左找线（400 = 40% 起转门槛） */
     LeftMotor_Back(400);
     RightMotor_Back(650);
 }
-else if(LastDirection > 0)
+else if(LastDirection < 0)
 {
-    // 右弯丢线 → 后退时向右修（右慢左快；400 = 40% 是起转门槛，低于它会堵转）
+    /* 右弯丢线（线在右）→ 后退时左后快、右后慢，车尾向左摆、车头向右找线（400 = 40% 起转门槛） */
     LeftMotor_Back(650);
     RightMotor_Back(400);
 }
@@ -588,59 +623,95 @@ else
         Motor_Stop();
         HAL_Delay(40);     /* 同上：倒车→正转之间保持 40 ms 刹车 */
 
-        Lost_Flag = 0;     // 清标志
-        FindLineCnt = 0;   // 清计数
+        Track_ResetState();
+        PID_Reset();
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
 
         CarMode = MODE_TRACK_FORWARD;
     }
 		break;
 case MODE_TURN_AROUND:
+{
+    uint8_t trackUpdated = trackSampleDue ? Track_Read() : 0u;
 
     LeftMotor(600);
     RightMotor_Back(600);   
 
-    Track_Read();
-
-    // ====== 稳定检测黑线 ======
-    if(MiddleSensor == 0)
-        FindLineCnt++;
-    else
-        FindLineCnt = 0;
+    /* ====== 稳定检测黑线（仅在 Track_Read() 返回有效帧时计数）====== */
+    if(trackUpdated)
+    {
+        if(MiddleSensor == 0)
+        {
+            if(FindLineCnt < 0xFFU)
+                FindLineCnt++;
+        }
+        else
+        {
+            FindLineCnt = 0;
+        }
+    }
 
     // ====== 找到连续稳定黑线 ======
-    if(FindLineCnt >= 3&&HAL_GetTick() - ModeTick > 500)
+    if(FindLineCnt >= 3 && HAL_GetTick() - ModeTick > 500)
     {
         Motor_Stop();
         HAL_Delay(80);
-
+        Track_ResetState();
+        PID_Reset();
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
         CarMode = MODE_TRACK_FORWARD;
         ModeTick = HAL_GetTick();
+        break;
     }
 
     // ====== 防卡死机制（必须）======
     if(HAL_GetTick() - ModeTick > 5000)
     {
         Motor_Stop();
+        Track_ResetState();
+        PID_Reset();
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
         CarMode = MODE_TRACK_FORWARD;
         ModeTick = HAL_GetTick();
     }
 
-break;
+    break;
+}
 
 case MODE_JUNCTION_STOP:
 {
     /* 路口命中后停车保持：先 Motor_Stop() 停稳并保持 LED 常亮，等 CHAOX_JUNCTION_STOP_MS 后进入直行对齐。
-       期间继续 Track_Read() 保持滤波历史连续，但路口标志每轮清掉，避免残留。 */
+       期间继续按 1 ms 节拍 Track_Read() 保持滤波历史连续，但路口标志每轮清掉，避免残留。 */
     Motor_Stop();
     HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
-    Track_Read();
-    Track_ClearCrossFlag();
+    if(trackSampleDue)
+    {
+        Track_Read();
+        Track_ClearCrossFlag();
+    }
 
     if(HAL_GetTick() - JunctionStopTick >= CHAOX_JUNCTION_STOP_MS)
     {
+#if (CHAOX_JUNCTION_ADVANCE_MS == 0u)
+        /* 不做直行对齐：直接开始原地转向，避免多余停顿 */
+        JunctionTurnTick = HAL_GetTick();
+        JunctionSpinActive = 1;
+        JunctionConfirmCnt = 0;
+        LostForwardActive = 0;
+        LostForwardTick = 0;
+        FindLineCnt = 0;
+        CarMode = MODE_JUNCTION_TURN;
+#else
         /* 停车结束：先直行一段做轴心对齐，再进入原地转向 */
         JunctionAdvanceTick = HAL_GetTick();
         CarMode = MODE_JUNCTION_ADVANCE;
+#endif
     }
     break;
 }
@@ -650,8 +721,11 @@ case MODE_JUNCTION_ADVANCE:
     /* 停车后直行对齐：让旋转轴心靠近路口中心，转向后中心探头才落得到新车道线上。
        期间不判路口、不进丢线逻辑；时间到先刹车，再开始原地转向。 */
     HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
-    Track_Read();
-    Track_ClearCrossFlag();
+    if(trackSampleDue)
+    {
+        Track_Read();
+        Track_ClearCrossFlag();
+    }
 
     if(HAL_GetTick() - JunctionAdvanceTick >= CHAOX_JUNCTION_ADVANCE_MS)
     {
@@ -679,10 +753,11 @@ case MODE_JUNCTION_TURN:
     uint32_t now = HAL_GetTick();
     uint32_t elapsed = now - JunctionTurnTick;
     uint8_t confirmWindowOpen;
+    uint8_t trackUpdated = trackSampleDue ? Track_Read() : 0u;
 
-    /* 转向期间继续采样（保持滤波历史），并始终清掉路口标志：原地旋转扫过横带不能再次锁存 */
-    Track_Read();
-    Track_ClearCrossFlag();
+    /* 转向期间继续按 1 ms 节拍采样（保持滤波历史），并始终清掉路口标志：原地旋转扫过横带不能再次锁存 */
+    if(trackSampleDue)
+        Track_ClearCrossFlag();
 
     /* 原地旋转阶段：以受控速度一侧后退、一侧前进。
        名义时长只用于打开确认窗口，未确认时继续转，避免转速偏慢就必然失败。 */
@@ -699,33 +774,36 @@ case MODE_JUNCTION_TURN:
 
     /* 出口确认窗口：名义转向的最后 CHAOX_JUNCTION_CONFIRM_WINDOW_MS 才打开，持续到最大时长。
        要求中心线稳定压线（MiddleSensor == 0，滤波后）且当前中心仍压线（Track_ReadMiddleSensor() == 0，
-       防滤波旧值滞留）、瞬时非多路黑，连续 CHAOX_JUNCTION_CONFIRM_CNT 帧。 */
-    confirmWindowOpen = ((elapsed + CHAOX_JUNCTION_CONFIRM_WINDOW_MS) >= CHAOX_JUNCTION_TURN_MS) ? 1u : 0u;
-    if(confirmWindowOpen && MiddleSensor == 0 && Track_ReadMiddleSensor() == 0 &&
-       Track_IsJunctionPattern() == 0)
+       防滤波旧值滞留）、瞬时非多路黑，仅在 Track_Read() 返回有效帧时累计，连续 CHAOX_JUNCTION_CONFIRM_CNT 帧。 */
+    confirmWindowOpen = (elapsed >= (CHAOX_JUNCTION_TURN_MS - CHAOX_JUNCTION_CONFIRM_WINDOW_MS)) ? 1u : 0u;
+    if(trackUpdated)
     {
-        if(JunctionConfirmCnt < 0xFF)
-            JunctionConfirmCnt++;
-    }
-    else
-    {
-        JunctionConfirmCnt = 0;
+        if(confirmWindowOpen && MiddleSensor == 0 && Track_ReadMiddleSensor() == 0 &&
+           Track_IsJunctionPattern() == 0)
+        {
+            if(JunctionConfirmCnt < 0xFFU)
+                JunctionConfirmCnt++;
+        }
+        else
+        {
+            JunctionConfirmCnt = 0;
+        }
     }
 
     if(JunctionConfirmCnt >= CHAOX_JUNCTION_CONFIRM_CNT)
     {
-        /* 已落回另一条车道：立即停止并短刹车，复位路口锁存/计时后回到循迹 */
+        /* 已落回另一条车道：立即停止并短刹车，复位路口锁存/计时与循迹/PID 状态后回到循迹 */
         Motor_Stop();
         HAL_Delay(CHAOX_JUNCTION_BRAKE_MS);
         JunctionSpinActive = 0;
         JunctionConfirmCnt = 0;
-        Track_ClearCrossFlag();
+        Track_ResetState();
+        PID_Reset();
         CrossArmed = 0;                 /* 重新进入免疫，CrossArmTick 用相对时间重新起算 */
         CrossArmTick = HAL_GetTick();
         LostForwardActive = 0;
         LostForwardTick = 0;
         FindLineCnt = 0;
-        Lost_Flag = 0;
         ModeTick = HAL_GetTick();
         HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
         CarMode = MODE_TRACK_FORWARD;
