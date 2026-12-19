@@ -38,3 +38,6 @@ desktop.ini
 build.log
 # ---- 本地私有资料（不同步） ----
 private/
+
+# ---- 本地文档（Word 文件与锁文件不入库）----
+*.docx
