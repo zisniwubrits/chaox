@@ -1,0 +1,114 @@
+#ifndef __MISSION_CONFIG_H
+#define __MISSION_CONFIG_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * 无机械臂组赛题任务集中配置头文件。
+ * 所有实车标定参数（速度、IMU 航向控制、视觉超时、场地几何尺寸、提示开关）统一在此调整。
+ */
+
+/* ======================== 1. 速度与电机参数 ======================== */
+#define MISSION_BASE_SPEED                 400     /* 巡航基准 PWM（0..999，400 为实测电机起转门槛） */
+#define MISSION_SLOW_SPEED                 420     /* 空白区/精细段直行 PWM（略高于起转门槛，保证稳定起步） */
+#define MISSION_TURN_MIN_PWM               430     /* 原地闭环转向最小 PWM（克服静摩擦） */
+#define MISSION_TURN_MAX_PWM               650     /* 原地闭环转向最大 PWM（防止超调过冲） */
+#define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
+
+/* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
+#define MISSION_SPEED_CM_PER_S             28.0f
+#define MISSION_CM_TO_MS(cm)               ((uint32_t)((((float)(cm)) * 1000.0f) / (MISSION_SPEED_CM_PER_S)))
+
+/* ======================== 2. IMU 与航向控制参数 ======================== */
+#define MISSION_IMU_PERIOD_MS              10U     /* MPU6050 航向角积分更新周期（ms，100 Hz） */
+#define MISSION_TRACK_PERIOD_MS            1U      /* 五路灰度采样周期（ms，1 kHz） */
+
+/* 航向角方向符号：+1.0f 表示逆时针（左转）为正；若 MPU6050 倒装则改为 -1.0f */
+#define MISSION_YAW_SIGN                   (1.0f)
+
+/* 定航向直行 P 控制参数 */
+#define MISSION_YAW_HOLD_KP                8.0f    /* 航向保持比例增益（PWM / deg） */
+#define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
+
+/* 原地闭环转向 P 控制参数 */
+#define MISSION_TURN_KP                    7.5f    /* 原地转向比例增益（PWM / deg） */
+#define MISSION_TURN_TOL_DEG               3.5f    /* 转向到位容差（deg） */
+#define MISSION_TURN_SETTLE_MS             80U     /* 容差内稳定保持时间（ms，兼作刹车缓冲） */
+#define MISSION_TURN_TIMEOUT_MS            2500U   /* 单次转向最大超时保护（ms） */
+
+/* 上电静止陀螺仪零偏校准与发车延迟 */
+#define MISSION_CALIB_SAMPLES              200U    /* Z 轴零偏校准采样点数 */
+#define MISSION_CALIB_INTERVAL_MS          5U      /* Z 轴零偏校准采样间隔（ms） */
+#define MISSION_START_DELAY_MS             500U    /* 校准完成后发车前静止等待时间（ms） */
+#define MISSION_CALIB_LED_PERIOD_MS        80U     /* 校准/等待发车期间 PA12 快闪半周期（ms） */
+
+/* ======================== 3. 视觉识别参数 ======================== */
+#define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
+#define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
+
+/* 调试/超时兜底默认数字（视觉离线或超时时启用，防止赛中永久停滞） */
+#define MISSION_FALLBACK_D1                2U      /* 阶段 1 默认数字（合法集合 {2, 3}） */
+#define MISSION_FALLBACK_D2                4U      /* 阶段 2 默认数字（合法集合 {4, 5}） */
+#define MISSION_FALLBACK_D3                6U      /* 阶段 3 默认数字（合法集合 {6, 7, 8, 9}） */
+
+/* ======================== 4. 场地几何尺寸宏（单位 cm） ======================== */
+/* 任务 1：起点 -> 1 号短横线 -> 断线端 -> 45° 空白区 -> 2/3 水平段 + R30 圆弧汇回主路 */
+#define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
+#define MISSION_DIST_START_TO_MARK1_MIN_CM 30.0f   /* 1 号短横线检测最小门控距离 */
+#define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
+#define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
+#define MISSION_DIST_GAP_MIN_CM            28.0f   /* 空白区盲走最小门控（过后开启见线提前退出） */
+#define MISSION_DIST_GAP_MAX_CM            60.0f   /* 空白区盲走最大保护距离 */
+#define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
+#define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 65.0f  /* 2/3 水平段 + R30 汇回主路到 2 号短横线门控 */
+#define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 150.0f /* 汇回主路找 2 号短横线最大保护距离 */
+
+/* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
+#define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
+#define MISSION_PIVOT_ALIGN_MS             220U    /* 路口停车后轴心对齐前移时间（ms） */
+#define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
+#define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */
+#define MISSION_PENT_EDGE_COUNT            5U      /* 正五边形边数 */
+
+/* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R50 圆环弧 -> 100 cm 虚线斜线穿 O */
+#define MISSION_DIST_CROSS_TO_MARK3_CM     70.0f   /* 主路十字路口到 3 号短横线距离 */
+#define MISSION_DIST_MARK3_TO_RING_CM      20.0f   /* 3 号短横线到圆环入口距离 */
+#define MISSION_RING_RADIUS_CM             50.0f   /* 圆环半径 */
+#define MISSION_DIST_RING_ARC_45_CM        39.3f   /* 圆环 45° 弧长（R=50 cm） */
+#define MISSION_DIST_RING_ARC_135_CM       117.8f  /* 圆环 135° 弧长（R=50 cm） */
+#define MISSION_ARC_YAW_TOL_DEG            6.0f    /* 圆环累计转角提前切换容差（deg） */
+#define MISSION_DIST_RING_DIAG_CM          100.0f  /* 过中心区 O 的虚线斜线直径长度 */
+
+/* 任务 5：自主最短返程 -> 固定分支过空白区 -> 1 号起点停稳提示 */
+#define MISSION_RETURN_SIDE                2U      /* 返程固定走的分路侧：2 = 上方 2 号（默认），3 = 下方 3 号 */
+#define MISSION_DIST_RETURN_MAIN_CM        90.0f   /* 圆环入口返程到第二处十字路口主路长度 */
+#define MISSION_DIST_PASS_CROSS_CM         16.0f   /* 返程锁航向直穿第二处十字路口距离 */
+#define MISSION_DIST_RETURN_TO_GAP_MIN_CM  95.0f   /* 过十字路口后到 2/3 断线端的最小门控距离 */
+#define MISSION_DIST_RETURN_TO_GAP_MAX_CM  165.0f  /* 过十字路口后到 2/3 断线端的最大保护距离 */
+#define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
+
+/* 通用特征检测滤波参数 */
+#define MISSION_GAP_LINE_HIT_FRAMES        3U      /* 空白区见线提前退出所需连续非全白帧数 */
+#define MISSION_MARK2_YAW_GATE_DEG         25.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
+
+/* ======================== 5. 提示与扩展钩子 ======================== */
+#define MISSION_LED_PORT                   GPIOA
+#define MISSION_LED_PIN                    GPIO_PIN_12
+#define MISSION_LED_FINISH_PERIOD_MS       200U    /* 任务完成后 PA12 LED 闪烁半周期（ms） */
+
+/* 预留蜂鸣器提示钩子（PC4 BUZ2，当前默认关闭，后续 CubeMX 开启 PC4 后置 1 即可） */
+#define MISSION_BUZZER_ENABLE              0U
+#define MISSION_BUZZER_PORT                GPIOC
+#define MISSION_BUZZER_PIN                 GPIO_PIN_4
+
+#if (MISSION_RETURN_SIDE != 2U) && (MISSION_RETURN_SIDE != 3U)
+#error "MISSION_RETURN_SIDE must be 2U or 3U"
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __MISSION_CONFIG_H */
