@@ -200,7 +200,11 @@ HAL_StatusTypeDef MPU6050_Init(void)
     {
         return status;
     }
-    if (who_am_i != MPU6050_WHO_AM_I_68 && who_am_i != MPU6050_WHO_AM_I_69)
+    if (who_am_i != MPU6050_WHO_AM_I_68 &&
+        who_am_i != MPU6050_WHO_AM_I_69 &&
+        who_am_i != MPU6050_WHO_AM_I_70 &&
+        who_am_i != MPU6050_WHO_AM_I_71 &&
+        who_am_i != MPU6050_WHO_AM_I_98)
     {
         return HAL_ERROR;
     }

@@ -15,6 +15,7 @@ extern "C" {
  *   PC7 -> I2C4_SDA
  *
  * 默认器件配置：
+ *   - 兼容器件 WHO_AM_I：0x68/0x69/0x70(MPU6500)/0x71/0x98
  *   - 7 位 I2C 地址：0x68（AD0 接地；HAL 8 位地址为 0x68 << 1）
  *   - 时钟源：PLL with X-axis gyro reference（PWR_MGMT_1 = 0x01）
  *   - DLPF：~44 Hz（CONFIG = 0x03，滤除电机震动）
@@ -58,9 +59,12 @@ extern "C" {
 #define MPU6050_REG_PWR_MGMT_1          0x6BU
 #define MPU6050_REG_WHO_AM_I            0x75U
 
-/* 默认接受的 WHO_AM_I 值 */
+/* 默认接受的 WHO_AM_I 值（兼容 0x68/0x69/0x70(MPU6500)/0x71/0x98） */
 #define MPU6050_WHO_AM_I_68             0x68U
 #define MPU6050_WHO_AM_I_69             0x69U
+#define MPU6050_WHO_AM_I_70             0x70U        /* MPU6500 */
+#define MPU6050_WHO_AM_I_71             0x71U        /* MPU9250 */
+#define MPU6050_WHO_AM_I_98             0x98U        /* 常见兼容片 */
 
 /* 量程灵敏度常量 */
 #define MPU6050_ACCEL_SENS_2G           16384.0f     /* LSB/g（±2g） */
