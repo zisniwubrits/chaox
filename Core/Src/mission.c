@@ -6,6 +6,7 @@
 #include "mpu6050.h"
 #include "vision_uart.h"
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+#include "i2c.h"
 #include "usart.h"
 #include <stdio.h>
 #endif
@@ -1126,6 +1127,8 @@ static uint32_t         s_smoke_last_imu_tick = 0U;
 static uint32_t         s_smoke_state_tick    = 0U;
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
 static uint32_t         s_smoke_last_print_tick = 0U;
+static uint8_t          s_smoke_i2c_found_cnt   = 0U;
+static uint8_t          s_smoke_fault_print_cnt = 0U;
 
 typedef struct
 {
@@ -1162,6 +1165,44 @@ static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
         (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 10U);
     }
 }
+
+static void ImuSmoke_PrintI2cDiag(void)
+{
+    char buf[80];
+    uint32_t hal_err = HAL_I2C_GetError(&hi2c4);
+    unsigned int state = (unsigned int)HAL_I2C_GetState(&hi2c4);
+    unsigned int scl = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_6) == GPIO_PIN_SET) ? 1U : 0U;
+    unsigned int sda = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_7) == GPIO_PIN_SET) ? 1U : 0U;
+    uint8_t found = 0U;
+    int len;
+
+    len = snprintf(buf, sizeof(buf),
+                   "[IMU] DIAG hal_err=0x%02lX state=0x%02X scl=%u sda=%u\r\n",
+                   (unsigned long)hal_err,
+                   state,
+                   scl,
+                   sda);
+    ImuSmoke_UartSend(buf, len, sizeof(buf));
+
+    for (uint8_t addr = 0x08U; addr <= 0x77U; addr++)
+    {
+        if (HAL_I2C_IsDeviceReady(&hi2c4, (uint16_t)((uint16_t)addr << 1), 1U, 5U) == HAL_OK)
+        {
+            found++;
+            len = snprintf(buf, sizeof(buf),
+                           "[IMU] I2C4 found 0x%02X\r\n",
+                           (unsigned int)addr);
+            ImuSmoke_UartSend(buf, len, sizeof(buf));
+        }
+    }
+
+    s_smoke_i2c_found_cnt = found;
+    if (found == 0U)
+    {
+        len = snprintf(buf, sizeof(buf), "[IMU] I2C4 scan: none\r\n");
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+    }
+}
 #endif
 
 static void ImuSmoke_SyncTelemetry(void)
@@ -1189,6 +1230,7 @@ static void ImuSmoke_EnterFault(uint32_t now)
     s_led_tick     = now;
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     s_smoke_last_print_tick = now;
+    s_smoke_fault_print_cnt = 0U;
 #endif
     Mission_LedSet(1U);
 }
@@ -1210,6 +1252,10 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     g_imu_smoke_yaw_deg  = 0.0f;
     g_imu_smoke_gz_dps   = 0.0f;
     g_imu_smoke_i2c_err  = 0U;
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    s_smoke_i2c_found_cnt   = 0U;
+    s_smoke_fault_print_cnt = 0U;
+#endif
 
     s_smoke_motor_enable = (enable_motor_test != 0U) ? 1U : 0U;
 
@@ -1227,6 +1273,7 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
                        (unsigned int)g_imu_smoke_who_am_i,
                        (unsigned long)g_imu_smoke_i2c_err);
         ImuSmoke_UartSend(buf, len, sizeof(buf));
+        ImuSmoke_PrintI2cDiag();
 #endif
         ImuSmoke_EnterFault(HAL_GetTick());
         return;
@@ -1250,6 +1297,7 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
                        "[IMU] CALIB FAIL err=%lu\r\n",
                        (unsigned long)g_imu_smoke_i2c_err);
         ImuSmoke_UartSend(buf, len, sizeof(buf));
+        ImuSmoke_PrintI2cDiag();
 #endif
         ImuSmoke_EnterFault(HAL_GetTick());
         return;
@@ -1290,6 +1338,7 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     s_led_tick            = now;
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     s_smoke_last_print_tick = now;
+    s_smoke_fault_print_cnt = 0U;
 #endif
     Motion_ResetTurn(now);
 
@@ -1308,15 +1357,29 @@ void Mission_ImuSmokeTest_Step(void)
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
         if ((uint32_t)(now - s_smoke_last_print_tick) >= 500U)
         {
-            char buf[64];
+            char buf[96];
+            unsigned int scl = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_6) == GPIO_PIN_SET) ? 1U : 0U;
+            unsigned int sda = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_7) == GPIO_PIN_SET) ? 1U : 0U;
             int len;
 
             s_smoke_last_print_tick = now;
             len = snprintf(buf, sizeof(buf),
-                           "[IMU] FAULT who=0x%02X err=%lu\r\n",
+                           "[IMU] FAULT who=0x%02X err=%lu hal_err=0x%02lX scl=%u sda=%u found=%u\r\n",
                            (unsigned int)g_imu_smoke_who_am_i,
-                           (unsigned long)g_imu_smoke_i2c_err);
+                           (unsigned long)g_imu_smoke_i2c_err,
+                           (unsigned long)HAL_I2C_GetError(&hi2c4),
+                           scl,
+                           sda,
+                           (unsigned int)s_smoke_i2c_found_cnt);
             ImuSmoke_UartSend(buf, len, sizeof(buf));
+
+            s_smoke_fault_print_cnt++;
+            if (s_smoke_fault_print_cnt >= 4U)
+            {
+                s_smoke_fault_print_cnt = 0U;
+                ImuSmoke_PrintI2cDiag();
+                s_smoke_last_print_tick = HAL_GetTick();
+            }
         }
 #endif
         return;
