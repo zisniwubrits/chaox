@@ -312,7 +312,7 @@ static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
 }
 
-/* 4. IMU 闭环原地转向：基于实时角速度 gz 的 PD 提前刹车 + 近目标微脉冲精对准 */
+/* 4. IMU 闭环原地转向：远距 PD 提前刹车 + 近目标双向停-测-点动精对准 */
 static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
 {
     uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
@@ -335,7 +335,7 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     float gz      = Mission_GetGyroZ();
     float abs_gz  = Mission_Fabs(gz);
 
-    /* 到位判据：角度进入容差且角速度基本停稳后，连续保持 MISSION_TURN_SETTLE_MS 才退出 */
+    /* 到位锁定：角度进入容差且角速度停稳，连续保持 MISSION_TURN_SETTLE_MS 才确认到位 */
     if (abs_err <= MISSION_TURN_TOL_DEG)
     {
         Motor_Stop();
@@ -360,18 +360,10 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
 
     s_turn_settling = 0U;
 
-    /* 角速度前瞻刹车：当前角速度的惯性已足够滑到目标点时立即滑行刹车，不反向猛踢 */
-    float pd_err = err - (MISSION_TURN_KD * gz);
-    if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
-    {
-        Motor_Stop();
-        return 0U;
-    }
-
     int16_t pwm;
     if (abs_err <= MISSION_TURN_FINE_DEG)
     {
-        /* 近目标微脉冲区：仍在滑行则等停稳，否则 35 ms 轻推 / 65 ms 停顿精对准 */
+        /* 双向点动精调区（±22° 内）：欠转或过冲均先等停稳，再按 55 ms 推 / 145 ms 停测迭代微调 */
         if (abs_gz > MISSION_TURN_STOP_GZ_DPS)
         {
             Motor_Stop();
@@ -384,11 +376,18 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
             return 0U;
         }
 
-        pwm = MISSION_TURN_MIN_PWM;
+        pwm = MISSION_TURN_NUDGE_PWM;
     }
     else
     {
-        /* 远距主转向区：按前瞻误差比例输出，并保留起转软斜坡 */
+        /* 远距粗调区：基于实时角速度 gz 的前瞻刹车，惯性已足够滑向目标时立即停机滑行 */
+        float pd_err = err - (MISSION_TURN_KD * gz);
+        if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
+        {
+            Motor_Stop();
+            return 0U;
+        }
+
         pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
                                MISSION_TURN_MIN_PWM,
                                MISSION_TURN_MAX_PWM);
