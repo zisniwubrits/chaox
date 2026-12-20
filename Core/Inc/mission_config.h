@@ -13,8 +13,8 @@ extern "C" {
 /* ======================== 1. 速度与电机参数 ======================== */
 #define MISSION_BASE_SPEED                 400     /* 巡航基准 PWM（0..999，400 为实测电机起转门槛） */
 #define MISSION_SLOW_SPEED                 420     /* 空白区/精细段直行 PWM（略高于起转门槛，保证稳定起步） */
-#define MISSION_TURN_MIN_PWM               430     /* 原地闭环转向最小 PWM（克服静摩擦） */
-#define MISSION_TURN_MAX_PWM               650     /* 原地闭环转向最大 PWM（防止超调过冲） */
+#define MISSION_TURN_MIN_PWM               440     /* 原地闭环转向最小 PWM（克服静摩擦） */
+#define MISSION_TURN_MAX_PWM               560     /* 原地闭环转向最大 PWM（削减浪涌并防过冲） */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
 /* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
@@ -33,7 +33,8 @@ extern "C" {
 #define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
 
 /* 原地闭环转向 P 控制参数 */
-#define MISSION_TURN_KP                    7.5f    /* 原地转向比例增益（PWM / deg） */
+#define MISSION_TURN_KP                    5.5f    /* 原地转向比例增益（PWM / deg） */
+#define MISSION_TURN_RAMP_MS               120U    /* 原地转向起转软斜坡时间（ms） */
 #define MISSION_TURN_TOL_DEG               3.5f    /* 转向到位容差（deg） */
 #define MISSION_TURN_SETTLE_MS             80U     /* 容差内稳定保持时间（ms，兼作刹车缓冲） */
 #define MISSION_TURN_TIMEOUT_MS            2500U   /* 单次转向最大超时保护（ms） */

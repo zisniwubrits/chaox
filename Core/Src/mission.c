@@ -316,6 +316,13 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
         return 1U;
     }
 
+    /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
+    if (MPU6050_IsOnline(60U) == 0U)
+    {
+        Motor_Stop();
+        return 0U;
+    }
+
     if (abs_err <= MISSION_TURN_TOL_DEG)
     {
         Motor_Stop();
@@ -336,6 +343,14 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     int16_t pwm = Mission_ClampI16((int32_t)(abs_err * MISSION_TURN_KP),
                                    MISSION_TURN_MIN_PWM,
                                    MISSION_TURN_MAX_PWM);
+
+    /* 软启动斜坡：转向开始前 MISSION_TURN_RAMP_MS 内将输出上限从 400 线性爬升至目标 PWM */
+    uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
+    if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
+    {
+        int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
+        pwm = (int16_t)ramp_pwm;
+    }
 
     if (err > 0.0f)
     {
@@ -1393,8 +1408,8 @@ void Mission_ImuSmokeTest_Step(void)
         ImuSmoke_SyncTelemetry();
     }
 
-    /* 运行中失联监测：连续 300 ms 无有效读数立即停机并急闪报警 */
-    if (MPU6050_IsOnline(300U) == 0U)
+    /* 运行中失联监测：连续 800 ms 无有效读数立即停机并急闪报警 */
+    if (MPU6050_IsOnline(800U) == 0U)
     {
         ImuSmoke_EnterFault(now);
         return;
@@ -1403,17 +1418,21 @@ void Mission_ImuSmokeTest_Step(void)
 #if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     if ((uint32_t)(now - s_smoke_last_print_tick) >= MISSION_IMU_SMOKE_PRINT_PERIOD_MS)
     {
-        char buf[80];
+        char buf[96];
+        MPU6050_Stats_t stats;
         ImuSmoke_Fix2_t yaw_f = ImuSmoke_SplitFloat2(g_imu_smoke_yaw_deg);
         ImuSmoke_Fix2_t gz_f  = ImuSmoke_SplitFloat2(g_imu_smoke_gz_dps);
         int len;
 
+        MPU6050_GetStats(&stats);
         s_smoke_last_print_tick = now;
         len = snprintf(buf, sizeof(buf),
-                       "[IMU] yaw=%s%ld.%02ld deg | gz=%s%ld.%02ld dps | err=%lu\r\n",
+                       "[IMU] st=%u yaw=%s%ld.%02ld deg | gz=%s%ld.%02ld dps | err=%lu rec=%lu\r\n",
+                       (unsigned int)s_smoke_state,
                        yaw_f.sign, yaw_f.whole, yaw_f.frac,
                        gz_f.sign, gz_f.whole, gz_f.frac,
-                       (unsigned long)g_imu_smoke_i2c_err);
+                       (unsigned long)g_imu_smoke_i2c_err,
+                       (unsigned long)stats.bus_recoveries);
         ImuSmoke_UartSend(buf, len, sizeof(buf));
     }
 #endif

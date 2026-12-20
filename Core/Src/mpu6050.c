@@ -11,14 +11,49 @@
 #define MPU6050_INIT_POWERUP_DELAY_MS   100U
 #define MPU6050_WHO_AM_I_MAX_ATTEMPTS   5U
 #define MPU6050_WHO_AM_I_RETRY_DELAY_MS 20U
+#define MPU6050_I2C_TIMING_100KHZ       0xF0B22A39U /* 170 MHz PCLK1, 100 kHz Standard Mode */
+#define MPU6050_I2C_DIGITAL_FILTER      4U
+#define MPU6050_CONSEC_ERR_RECOVER_TH   2U
 
 /* 内部状态 */
 static MPU6050_Data_t  s_data             = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-static MPU6050_Stats_t s_stats            = {0U, 0U, 0U, 0U, 0U};
+static MPU6050_Stats_t s_stats            = {0U, 0U, 0U, 0U, 0U, 0U};
 static float           s_gyro_z_bias_dps  = 0.0f;
 static float           s_prev_gz_dps      = 0.0f;
 static uint32_t        s_last_update_tick = 0U;
 static uint8_t         s_has_prev_sample  = 0U;
+static uint8_t         s_consec_err       = 0U;
+
+/* 轻量空循环约 10 us（170 MHz 主频，用于总线恢复位操作） */
+static void MPU6050_DelayApprox10us(void)
+{
+    for (volatile uint32_t i = 0U; i < 450U; i++)
+    {
+        __NOP();
+    }
+}
+
+/* 配置高抗干扰 I2C4 时序（100 kHz Standard Mode + 模拟滤波 + 数字滤波 4） */
+static HAL_StatusTypeDef MPU6050_ApplyRobustI2c(void)
+{
+    HAL_StatusTypeDef status;
+
+    hi2c4.Init.Timing = MPU6050_I2C_TIMING_100KHZ;
+    status = HAL_I2C_Init(&hi2c4);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    status = HAL_I2CEx_ConfigAnalogFilter(&hi2c4, I2C_ANALOGFILTER_ENABLE);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    status = HAL_I2CEx_ConfigDigitalFilter(&hi2c4, MPU6050_I2C_DIGITAL_FILTER);
+    return status;
+}
 
 /* 写单个寄存器 */
 static HAL_StatusTypeDef MPU6050_WriteReg(uint8_t reg, uint8_t val)
@@ -79,6 +114,109 @@ static float MPU6050_WrapAngle180(float angle_deg)
     return angle_deg;
 }
 
+/* 写入 MPU6050 工作寄存器配置（不动航向与零偏状态） */
+static HAL_StatusTypeDef MPU6050_ConfigRegisters(void)
+{
+    HAL_StatusTypeDef status;
+
+    /* 唤醒器件：PLL with X-axis gyro reference */
+    status = MPU6050_WriteReg(MPU6050_REG_PWR_MGMT_1, 0x01U);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    /* 配置低通滤波：DLPF ~44 Hz */
+    status = MPU6050_WriteReg(MPU6050_REG_CONFIG, 0x03U);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    /* 配置采样率：1 kHz / (1 + 9) = 100 Hz */
+    status = MPU6050_WriteReg(MPU6050_REG_SMPLRT_DIV, 0x09U);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    /* 配置陀螺仪量程：±500 °/s */
+    status = MPU6050_WriteReg(MPU6050_REG_GYRO_CONFIG, 0x08U);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    /* 配置加速度量程：±2g */
+    status = MPU6050_WriteReg(MPU6050_REG_ACCEL_CONFIG, 0x00U);
+    return status;
+}
+
+/* I2C4 总线自恢复：9 个 SCL 脉冲 + STOP + 重建外设 + 掉电复位检测（保留零偏与航向） */
+HAL_StatusTypeDef MPU6050_RecoverBus(void)
+{
+    GPIO_InitTypeDef gpio_init = {0};
+    HAL_StatusTypeDef status;
+    uint8_t pwr_mgmt_1 = 0U;
+
+    s_stats.bus_recoveries++;
+
+    /* 1. 释放 I2C4 外设 */
+    (void)HAL_I2C_DeInit(&hi2c4);
+
+    /* 2. 将 PC6 (SCL) / PC7 (SDA) 临时配置为开漏输出上拉 */
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    gpio_init.Pin   = GPIO_PIN_6 | GPIO_PIN_7;
+    gpio_init.Mode  = GPIO_MODE_OUTPUT_OD;
+    gpio_init.Pull  = GPIO_PULLUP;
+    gpio_init.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &gpio_init);
+
+    /* 3. 先置高 SDA/SCL，输出 9 个 SCL 时钟脉冲，再发送标准 STOP 序列 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_SET);
+    MPU6050_DelayApprox10us();
+
+    for (uint8_t i = 0U; i < 9U; i++)
+    {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_RESET);
+        MPU6050_DelayApprox10us();
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_SET);
+        MPU6050_DelayApprox10us();
+    }
+
+    /* STOP：先拉低 SCL 再拉低 SDA，随后 SCL 高 -> SDA 高 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_RESET);
+    MPU6050_DelayApprox10us();
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_RESET);
+    MPU6050_DelayApprox10us();
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_SET);
+    MPU6050_DelayApprox10us();
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_SET);
+    MPU6050_DelayApprox10us();
+
+    /* 4. 恢复 I2C4 硬件外设（HAL_I2C_Init 会经由 HAL_I2C_MspInit 恢复 PC6/PC7 为 AF8） */
+    status = MPU6050_ApplyRobustI2c();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    /* 5. 检测芯片是否因瞬态压降掉电复位回到睡眠态，若是则重写配置寄存器（保留零偏与航向） */
+    status = MPU6050_ReadRegs(MPU6050_REG_PWR_MGMT_1, &pwr_mgmt_1, 1U);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    if (pwr_mgmt_1 != 0x01U)
+    {
+        status = MPU6050_ConfigRegisters();
+    }
+
+    return status;
+}
+
 /* 突发读取 14 字节传感器数据并按给定 dt_s（或自动 tick 差）更新航向角 */
 static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float explicit_dt_s)
 {
@@ -86,8 +224,24 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
     HAL_StatusTypeDef status = MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, raw, MPU6050_BURST_LEN);
     if (status != HAL_OK)
     {
-        return status;
+        if (s_consec_err < 0xFFU)
+        {
+            s_consec_err++;
+        }
+        if (s_consec_err >= MPU6050_CONSEC_ERR_RECOVER_TH)
+        {
+            if (MPU6050_RecoverBus() == HAL_OK)
+            {
+                status = MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, raw, MPU6050_BURST_LEN);
+            }
+        }
+        if (status != HAL_OK)
+        {
+            return status;
+        }
     }
+
+    s_consec_err = 0U;
 
     uint32_t now = HAL_GetTick();
     float dt_s = 0.0f;
@@ -185,24 +339,33 @@ HAL_StatusTypeDef MPU6050_Init(void)
     s_data.temp_c = 0.0f;
     s_data.yaw_deg = 0.0f;
 
-    s_stats.read_ok      = 0U;
-    s_stats.i2c_errors   = 0U;
-    s_stats.last_ok_tick = 0U;
-    s_stats.who_am_i     = 0U;
-    s_stats.calibrated   = 0U;
+    s_stats.read_ok        = 0U;
+    s_stats.i2c_errors     = 0U;
+    s_stats.bus_recoveries = 0U;
+    s_stats.last_ok_tick   = 0U;
+    s_stats.who_am_i       = 0U;
+    s_stats.calibrated     = 0U;
 
     s_gyro_z_bias_dps  = 0.0f;
     s_prev_gz_dps      = 0.0f;
     s_last_update_tick = 0U;
     s_has_prev_sample  = 0U;
+    s_consec_err       = 0U;
 
     /* 等待 IMU 电源与内部上电复位稳定 */
     HAL_Delay(MPU6050_INIT_POWERUP_DELAY_MS);
 
+    /* 切换 I2C4 至 100 kHz Standard Mode 并开启模拟/数字滤波 */
+    HAL_StatusTypeDef status = MPU6050_ApplyRobustI2c();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
     /* 1. 校验器件身份（冷上电时最多尝试 5 次，每次失败间隔 20 ms） */
     uint8_t who_am_i = 0U;
     uint8_t who_ok = 0U;
-    HAL_StatusTypeDef status = HAL_ERROR;
+    status = HAL_ERROR;
     for (uint8_t attempt = 0U; attempt < MPU6050_WHO_AM_I_MAX_ATTEMPTS; attempt++)
     {
         status = MPU6050_ReadWhoAmI(&who_am_i);
@@ -232,42 +395,8 @@ HAL_StatusTypeDef MPU6050_Init(void)
     /* 清除启动重试期间产生的临时通信错误计数 */
     s_stats.i2c_errors = 0U;
 
-    /* 2. 唤醒器件：PLL with X-axis gyro reference */
-    status = MPU6050_WriteReg(MPU6050_REG_PWR_MGMT_1, 0x01U);
-    if (status != HAL_OK)
-    {
-        return status;
-    }
-
-    /* 3. 配置低通滤波：DLPF ~44 Hz */
-    status = MPU6050_WriteReg(MPU6050_REG_CONFIG, 0x03U);
-    if (status != HAL_OK)
-    {
-        return status;
-    }
-
-    /* 4. 配置采样率：1 kHz / (1 + 9) = 100 Hz */
-    status = MPU6050_WriteReg(MPU6050_REG_SMPLRT_DIV, 0x09U);
-    if (status != HAL_OK)
-    {
-        return status;
-    }
-
-    /* 5. 配置陀螺仪量程：±500 °/s */
-    status = MPU6050_WriteReg(MPU6050_REG_GYRO_CONFIG, 0x08U);
-    if (status != HAL_OK)
-    {
-        return status;
-    }
-
-    /* 6. 配置加速度量程：±2g */
-    status = MPU6050_WriteReg(MPU6050_REG_ACCEL_CONFIG, 0x00U);
-    if (status != HAL_OK)
-    {
-        return status;
-    }
-
-    return HAL_OK;
+    /* 2. 配置器件工作寄存器（唤醒、DLPF、采样率、量程） */
+    return MPU6050_ConfigRegisters();
 }
 
 /* 静止采集 Z 轴陀螺仪零偏（samples 或 interval_ms 为 0 时采用默认值） */

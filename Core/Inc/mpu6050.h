@@ -86,15 +86,17 @@ typedef struct
 /* 驱动通信与校准统计状态 */
 typedef struct
 {
-    uint32_t read_ok;      /* 累计成功读取帧数 */
-    uint32_t i2c_errors;   /* 累计 I2C 读写错误次数 */
-    uint32_t last_ok_tick; /* 最近一次读取成功时的 HAL_GetTick() */
-    uint8_t  who_am_i;     /* 最近一次读到的 WHO_AM_I 寄存器值 */
-    uint8_t  calibrated;   /* 1 = 已完成 Z 轴零偏校准或手动设置零偏 */
+    uint32_t read_ok;        /* 累计成功读取帧数 */
+    uint32_t i2c_errors;     /* 累计 I2C 读写错误次数 */
+    uint32_t bus_recoveries; /* 累计 I2C 总线自恢复次数 */
+    uint32_t last_ok_tick;   /* 最近一次读取成功时的 HAL_GetTick() */
+    uint8_t  who_am_i;       /* 最近一次读到的 WHO_AM_I 寄存器值 */
+    uint8_t  calibrated;     /* 1 = 已完成 Z 轴零偏校准或手动设置零偏 */
 } MPU6050_Stats_t;
 
 HAL_StatusTypeDef MPU6050_ReadWhoAmI(uint8_t *who_am_i);
 HAL_StatusTypeDef MPU6050_Init(void);
+HAL_StatusTypeDef MPU6050_RecoverBus(void);
 
 HAL_StatusTypeDef MPU6050_CalibrateGyroZ(uint16_t samples, uint16_t interval_ms);
 void MPU6050_SetGyroZBias(float bias_dps);
