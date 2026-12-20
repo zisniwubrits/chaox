@@ -8,11 +8,11 @@ extern "C" {
 #include "main.h"
 
 /*
- * MPU6050 六轴惯性测量单元驱动（基于 STM32G474 I2C1 / hi2c1）。
+ * MPU6050 六轴惯性测量单元驱动（基于 STM32G474 I2C4 / hi2c4）。
  *
  * 硬件引脚（见 Core/Src/i2c.c）：
- *   PA15 -> I2C1_SCL
- *   PB7  -> I2C1_SDA
+ *   PC6 -> I2C4_SCL
+ *   PC7 -> I2C4_SDA
  *
  * 默认器件配置：
  *   - 7 位 I2C 地址：0x68（AD0 接地；HAL 8 位地址为 0x68 << 1）

@@ -2,7 +2,7 @@
 #include "i2c.h"
 
 /*
- * MPU6050 I2C1 驱动与 Z 轴陀螺仪航向积分实现。
+ * MPU6050 I2C4 驱动与 Z 轴陀螺仪航向积分实现。
  *
  * 读取失败时仅累加 i2c_errors 并返回错误码，不污染已有的 yaw_deg 与上一帧有效数据。
  */
@@ -20,7 +20,7 @@ static uint8_t         s_has_prev_sample  = 0U;
 /* 写单个寄存器 */
 static HAL_StatusTypeDef MPU6050_WriteReg(uint8_t reg, uint8_t val)
 {
-    HAL_StatusTypeDef status = HAL_I2C_Mem_Write(&hi2c1,
+    HAL_StatusTypeDef status = HAL_I2C_Mem_Write(&hi2c4,
                                                  MPU6050_I2C_ADDR,
                                                  reg,
                                                  I2C_MEMADD_SIZE_8BIT,
@@ -37,7 +37,7 @@ static HAL_StatusTypeDef MPU6050_WriteReg(uint8_t reg, uint8_t val)
 /* 连续读取多个寄存器 */
 static HAL_StatusTypeDef MPU6050_ReadRegs(uint8_t reg, uint8_t *buf, uint16_t len)
 {
-    HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1,
+    HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c4,
                                                 MPU6050_I2C_ADDR,
                                                 reg,
                                                 I2C_MEMADD_SIZE_8BIT,
