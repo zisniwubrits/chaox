@@ -96,6 +96,7 @@ static float           s_target_yaw     = 0.0f;
 static float           s_arc_start_yaw  = 0.0f;
 static uint8_t         s_pent_edge      = 0U;
 static uint8_t         s_line_hit_cnt   = 0U;
+static uint8_t         s_bar_hit_cnt    = 0U;
 
 /* 原地闭环转向内部状态 */
 static uint32_t        s_turn_start_tick  = 0U;
@@ -201,7 +202,29 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_state        = next_state;
     s_state_tick   = now;
     s_line_hit_cnt = 0U;
+    s_bar_hit_cnt  = 0U;
     Motion_ResetTurn(now);
+}
+
+/* 快速横线/路口检测（1 ms 节拍）：连续 >=2 ms 全黑或 Track_CrossFlag 置位即触发 */
+static uint8_t Mission_CheckCrossBar(uint8_t track_tick)
+{
+    if (track_tick != 0U)
+    {
+        if (Track_IsAllBlack() != 0U)
+        {
+            if (s_bar_hit_cnt < 0xFFU)
+            {
+                s_bar_hit_cnt++;
+            }
+        }
+        else
+        {
+            s_bar_hit_cnt = 0U;
+        }
+    }
+
+    return (s_bar_hit_cnt >= 2U || Track_CrossFlag != 0U) ? 1U : 0U;
 }
 
 /* 启动一次停车视觉识别 */
@@ -489,6 +512,7 @@ void Mission_Step(void)
     uint32_t now = HAL_GetTick();
     uint32_t elapsed = (uint32_t)(now - s_state_tick);
     uint8_t  track_updated = 0U;
+    uint8_t  track_tick    = 0U;
 
     /* 10 ms 固定节拍更新 MPU6050 航向角积分 */
     if (s_imu_online != 0U && (uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
@@ -501,7 +525,8 @@ void Mission_Step(void)
     if ((uint32_t)(now - s_last_trk_tick) >= MISSION_TRACK_PERIOD_MS)
     {
         s_last_trk_tick = now;
-        track_updated = Track_Read();
+        track_tick      = 1U;
+        track_updated   = Track_Read();
     }
 
     switch (s_state)
@@ -527,12 +552,19 @@ void Mission_Step(void)
         /* -------------------- 任务 1：1 号识别 + 45° 空白穿越 -------------------- */
         case MISSION_T1_TO_MARK1:
         {
+            uint8_t mark1_hit = 0U;
+
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_START_TO_MARK1_MIN_CM))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                mark1_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (mark1_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_START_TO_MARK1_CM + 20.0f))
             {
                 Track_ClearCrossFlag();
@@ -632,15 +664,35 @@ void Mission_Step(void)
         /* -------------------- 任务 2：2 号识别 + 正五边形绕圈 -------------------- */
         case MISSION_T2_TO_MARK2:
         {
+#if (MISSION_STOP_AFTER_TASK1 != 0U)
+            Track_ClearCrossFlag();
+            if (elapsed >= MISSION_CM_TO_MS(35.0f))
+            {
+                Motor_Stop();
+                s_led_tick = now;
+                Mission_LedSet(1U);
+                Mission_EnterState(MISSION_FINISH, now);
+                break;
+            }
+
+            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            break;
+#else
             float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
+            uint8_t mark2_hit = 0U;
 
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MIN_CM) ||
                 yaw_err > MISSION_MARK2_YAW_GATE_DEG)
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                mark2_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (mark2_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MAX_CM))
             {
                 Track_ClearCrossFlag();
@@ -650,6 +702,7 @@ void Mission_Step(void)
 
             Motion_FollowSolidWithFallback(0.0f, track_updated);
             break;
+#endif
         }
 
         case MISSION_T2_RECOG_D2:
@@ -830,12 +883,19 @@ void Mission_Step(void)
         /* -------------------- 任务 3 & 4：3 号识别 + 圆环选点 + 虚线穿 O -------------------- */
         case MISSION_T3_TO_MARK3:
         {
+            uint8_t mark3_hit = 0U;
+
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM * 0.65f))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                mark3_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (mark3_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM + 25.0f))
             {
                 Track_ClearCrossFlag();

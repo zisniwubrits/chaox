@@ -53,7 +53,8 @@ extern "C" {
 
 /* ======================== 3. 视觉识别参数 ======================== */
 #define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉测试模式（跳过 USART3，短停后直接使用预设数字） */
-#define MISSION_NO_VISION_PAUSE_MS         300U    /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
+#define MISSION_NO_VISION_PAUSE_MS         1000U   /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
+#define MISSION_STOP_AFTER_TASK1           1U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
@@ -65,7 +66,7 @@ extern "C" {
 /* ======================== 4. 场地几何尺寸宏（单位 cm） ======================== */
 /* 任务 1：起点 -> 1 号短横线 -> 断线端 -> 45° 空白区 -> 2/3 水平段 + R30 圆弧汇回主路 */
 #define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
-#define MISSION_DIST_START_TO_MARK1_MIN_CM 30.0f   /* 1 号短横线检测最小门控距离 */
+#define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
 #define MISSION_DIST_GAP_MIN_CM            28.0f   /* 空白区盲走最小门控（过后开启见线提前退出） */
