@@ -69,7 +69,7 @@ extern "C" {
 #define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
-#define MISSION_DIST_GAP_MIN_CM            28.0f   /* 空白区盲走最小门控（过后开启见线提前退出） */
+#define MISSION_DIST_GAP_MIN_CM            10.0f   /* 空白区盲走最小门控（约 350 ms，仅防离开断线端误判，过后开启见线提前退出） */
 #define MISSION_DIST_GAP_MAX_CM            60.0f   /* 空白区盲走最大保护距离 */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 65.0f  /* 2/3 水平段 + R30 汇回主路到 2 号短横线门控 */
@@ -102,8 +102,8 @@ extern "C" {
 /* 通用特征检测滤波与转弯圆心对齐参数 */
 #define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 2 ms） */
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
-#define MISSION_GAP_PIVOT_ALIGN_MS         450U    /* 检测到断线端后沿 0° 继续前移时长（ms，把靠后的转弯圆心送到断线端） */
-#define MISSION_GAP_REJOIN_ADVANCE_MS      250U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，把靠后的转弯圆心送近水平线再回正 0°） */
+#define MISSION_GAP_PIVOT_ALIGN_MS         150U    /* 检测到断线端后沿 0° 继续前移时长（ms，微前移对齐断线端，避免冲过头） */
+#define MISSION_GAP_REJOIN_ADVANCE_MS      100U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，微前移即停住回正 0°，避免冲过水平线） */
 #define MISSION_GAP_LINE_HIT_FRAMES        3U      /* 空白区见线提前退出所需连续非全白帧数 */
 #define MISSION_MARK2_YAW_GATE_DEG         25.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
 

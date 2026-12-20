@@ -659,9 +659,9 @@ void Mission_Step(void)
 
             if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
             {
-                if (track_updated != 0U)
+                if (track_tick != 0U)
                 {
-                    if (Track_IsAllWhite() == 0U)
+                    if (Track_BlackCount() >= 1U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -1184,9 +1184,9 @@ void Mission_Step(void)
 
             if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
             {
-                if (track_updated != 0U)
+                if (track_tick != 0U)
                 {
-                    if (Track_IsAllWhite() == 0U)
+                    if (Track_BlackCount() >= 1U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
