@@ -674,8 +674,12 @@ void Mission_Step(void)
                     }
                 }
 
-                if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||
-                    elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM))
+                if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES)
+                {
+                    Mission_LedSet(1U);
+                    Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
+                }
+                else if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM))
                 {
                     Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
                 }
@@ -689,6 +693,7 @@ void Mission_Step(void)
 
 #if (MISSION_GAP_REJOIN_ADVANCE_MS == 0U)
             Motor_Stop();
+            Mission_LedSet(0U);
             s_target_yaw = 0.0f;
             Mission_EnterState(MISSION_T1_ALIGN_0, now);
 #else
@@ -697,6 +702,7 @@ void Mission_Step(void)
             if (elapsed >= MISSION_GAP_REJOIN_ADVANCE_MS)
             {
                 Motor_Stop();
+                Mission_LedSet(0U);
                 s_target_yaw = 0.0f;
                 Mission_EnterState(MISSION_T1_ALIGN_0, now);
             }
