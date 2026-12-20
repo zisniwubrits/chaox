@@ -29,6 +29,14 @@ python -m venv .venv                                   # 首次，已在则跳�
 
 调用时写全路径 `.\.venv\Scripts\...`，不要依赖激活（`Activate.ps1` 可能被执行策略拦下）。
 
+### 一键构建 / 烧录（`flash.py`）
+
+仓库根的 `flash.py`（纯标准库，tkinter GUI + 可选命令行）：
+- GUI：`.\.venv\Scripts\python.exe flash.py` 打开窗口（ttk vista + 雅黑 9 号，风格对齐 `GIGachaExpectation/src/gui.py`）：按钮「编译+烧录」「仅烧录」「仅编译」「探测连接」，复选框「启动马达（取消=电机禁转测试版）」**默认不勾选**；后台线程跑 cmake/OpenOCD，日志实时滚动，完成后弹窗；状态栏显示结果与「探针：已连接/未连接/探测异常」。
+- 命令行：`--build-only` / `--no-build` / `--probe` / `--motor` / `--no-motor` / `-h`。`--motor`（勾选）= 正常输出电机 `CHAOX_MOTOR_DISABLE=0`；`--no-motor`（默认，不勾选）= 电机禁转测试版 `=1`。
+- 电机开关：根 `CMakeLists.txt` 的 cache 变量 `CHAOX_MOTOR_DISABLE`（默认 `1`）经 `target_compile_definitions` 注入，`Core/Src/motor.c` 用 `#ifndef` 兜底 `1`。每次构建先 `cmake -S . -B build/Debug -DCHAOX_MOTOR_DISABLE=<0|1>`（未配置过则 `cmake --preset Debug -D...`）再 `cmake --build build/Debug`，核对 `build/Debug/compile_commands.json` 里 motor.c 的 `-DCHAOX_MOTOR_DISABLE=`，切换模式后要求 `motor.c.obj` 重编。直接 `cmake --build build/Debug` 会沿用 cache 里上次的值；走 `flash.py` 构建每次显式写入所选值（默认 1）。`--no-build`/「仅烧录」不重编，显式模式与现有固件不符会拒绝烧录，并在日志显示实际固件模式。
+- 烧录：按下方现役 OpenOCD 参数烧 `build/Debug/chaox.elf`（`reset run` 收尾，成功判据 `Programming Finished` + `Verified OK`）；`--probe`/「探测连接」只用 `-c init -c shutdown`（不擦不写），输出含目标识别信息（Cortex-M / SWD DPIDR / stm32g4x.cpu 等）且无 Error 判已连接（退出码 0；探针未连接退出码 2，并用 `.venv\Scripts\pyocd.exe list` 辅助佐证；其他错误 1）。OpenOCD 按 `OPENOCD` 环境变量 → WinGet xPack 目录 → PATH 查找。日志写到 `build/tmp/`（`flash-configure.log` / `flash-build.log` / `flash-openocd.log` / `flash-probe.log` / `flash-probe-pyocd.log`）。
+
 ### 烧录与探测板子
 
 探针是 **CMSIS-DAP**（`ARM DAPLink CMSIS-DAP`，本机 Unique ID `65566DBE`），**不是 ST-Link**；`STM32_Programmer_CLI` 未安装，`.vscode/launch.json` 的 `stlinkgdbtarget` 与下面这条老命令都用不了，留着备查：

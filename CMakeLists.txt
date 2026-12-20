@@ -31,6 +31,15 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
+# 编译期电机总开关（注入 Core/Src/motor.c 的 CHAOX_MOTOR_DISABLE）：
+#   1 = 电机禁转测试版（默认，安全；电机输出函数只做 Motor_Stop）
+#   0 = 正常输出电机
+# 切换：cmake -S . -B build/Debug -DCHAOX_MOTOR_DISABLE=0（或 flash.py --motor / 勾选「启动马达」）
+set(CHAOX_MOTOR_DISABLE "1" CACHE STRING "1 = 电机禁转测试版（默认）；0 = 正常输出电机")
+if(NOT CHAOX_MOTOR_DISABLE MATCHES "^[01]$")
+    message(FATAL_ERROR "CHAOX_MOTOR_DISABLE 只能是 0 或 1，当前值: '${CHAOX_MOTOR_DISABLE}'")
+endif()
+
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 
@@ -61,6 +70,8 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
+    # 电机总开关：来自上方 cache 变量（默认 1 = 电机禁转测试版；0 = 正常输出电机）
+    CHAOX_MOTOR_DISABLE=${CHAOX_MOTOR_DISABLE}
 )
 
 # Remove wrong libob.a library dependency when using cpp files
