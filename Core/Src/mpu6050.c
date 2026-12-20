@@ -8,6 +8,9 @@
  */
 
 #define MPU6050_BURST_LEN               14U
+#define MPU6050_INIT_POWERUP_DELAY_MS   100U
+#define MPU6050_WHO_AM_I_MAX_ATTEMPTS   5U
+#define MPU6050_WHO_AM_I_RETRY_DELAY_MS 20U
 
 /* 内部状态 */
 static MPU6050_Data_t  s_data             = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -193,21 +196,41 @@ HAL_StatusTypeDef MPU6050_Init(void)
     s_last_update_tick = 0U;
     s_has_prev_sample  = 0U;
 
-    /* 1. 校验器件身份 */
+    /* 等待 IMU 电源与内部上电复位稳定 */
+    HAL_Delay(MPU6050_INIT_POWERUP_DELAY_MS);
+
+    /* 1. 校验器件身份（冷上电时最多尝试 5 次，每次失败间隔 20 ms） */
     uint8_t who_am_i = 0U;
-    HAL_StatusTypeDef status = MPU6050_ReadWhoAmI(&who_am_i);
-    if (status != HAL_OK)
+    uint8_t who_ok = 0U;
+    HAL_StatusTypeDef status = HAL_ERROR;
+    for (uint8_t attempt = 0U; attempt < MPU6050_WHO_AM_I_MAX_ATTEMPTS; attempt++)
+    {
+        status = MPU6050_ReadWhoAmI(&who_am_i);
+        if (status == HAL_OK)
+        {
+            if (who_am_i == MPU6050_WHO_AM_I_68 ||
+                who_am_i == MPU6050_WHO_AM_I_69 ||
+                who_am_i == MPU6050_WHO_AM_I_70 ||
+                who_am_i == MPU6050_WHO_AM_I_71 ||
+                who_am_i == MPU6050_WHO_AM_I_98)
+            {
+                who_ok = 1U;
+                break;
+            }
+            status = HAL_ERROR;
+        }
+        if ((uint8_t)(attempt + 1U) < MPU6050_WHO_AM_I_MAX_ATTEMPTS)
+        {
+            HAL_Delay(MPU6050_WHO_AM_I_RETRY_DELAY_MS);
+        }
+    }
+    if (who_ok == 0U)
     {
         return status;
     }
-    if (who_am_i != MPU6050_WHO_AM_I_68 &&
-        who_am_i != MPU6050_WHO_AM_I_69 &&
-        who_am_i != MPU6050_WHO_AM_I_70 &&
-        who_am_i != MPU6050_WHO_AM_I_71 &&
-        who_am_i != MPU6050_WHO_AM_I_98)
-    {
-        return HAL_ERROR;
-    }
+
+    /* 清除启动重试期间产生的临时通信错误计数 */
+    s_stats.i2c_errors = 0U;
 
     /* 2. 唤醒器件：PLL with X-axis gyro reference */
     status = MPU6050_WriteReg(MPU6050_REG_PWR_MGMT_1, 0x01U);
