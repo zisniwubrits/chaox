@@ -35,7 +35,7 @@
 /* 陀螺仪（MPU6050 / I2C4）冒烟测试开关：1u = 上电仅执行 IMU 冒烟测试；0u = 正常执行赛题任务状态机 */
 #define CHAOX_IMU_SMOKE_TEST  1u
 /* IMU 冒烟测试电机开关：0u = 手转安全测（电机不转）；1u = 落地闭环 ±90° 实测 */
-#define CHAOX_IMU_SMOKE_MOTOR 0u
+#define CHAOX_IMU_SMOKE_MOTOR 1u
 #define TRIG_PORT GPIOB
 #define TRIG_PIN  GPIO_PIN_15
 #define LED_PORT  GPIOA
