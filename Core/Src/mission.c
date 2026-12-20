@@ -591,16 +591,19 @@ void Mission_Step(void)
 
             if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
             {
-                if (Track_IsAllWhite() == 0U)
+                if (track_updated != 0U)
                 {
-                    if (s_line_hit_cnt < 0xFFU)
+                    if (Track_IsAllWhite() == 0U)
                     {
-                        s_line_hit_cnt++;
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
                     }
-                }
-                else
-                {
-                    s_line_hit_cnt = 0U;
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
                 }
 
                 if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||
@@ -1066,16 +1069,19 @@ void Mission_Step(void)
 
             if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
             {
-                if (Track_IsAllWhite() == 0U)
+                if (track_updated != 0U)
                 {
-                    if (s_line_hit_cnt < 0xFFU)
+                    if (Track_IsAllWhite() == 0U)
                     {
-                        s_line_hit_cnt++;
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
                     }
-                }
-                else
-                {
-                    s_line_hit_cnt = 0U;
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
                 }
 
                 if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||

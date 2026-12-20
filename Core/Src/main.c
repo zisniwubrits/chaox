@@ -33,7 +33,7 @@
 /* 无机械臂组赛题任务总开关：1u = 启用完整赛题任务状态机；0u = 回退到原有基础五路循迹状态机 */
 #define CHAOX_MISSION_ENABLE  1u
 /* 陀螺仪（MPU6050 / I2C4）冒烟测试开关：1u = 上电仅执行 IMU 冒烟测试；0u = 正常执行赛题任务状态机 */
-#define CHAOX_IMU_SMOKE_TEST  1u
+#define CHAOX_IMU_SMOKE_TEST  0u
 /* IMU 冒烟测试电机开关：0u = 手转安全测（电机不转）；1u = 落地闭环 ±90° 实测 */
 #define CHAOX_IMU_SMOKE_MOTOR 1u
 #define TRIG_PORT GPIOB
