@@ -29,6 +29,10 @@ python -m venv .venv                                   # 首次，已在则跳�
 
 调用时写全路径 `.\.venv\Scripts\...`，不要依赖激活（`Activate.ps1` 可能被执行策略拦下）。
 
+### 一键构建 / 烧录（`flash.py`）
+
+仓库根的 `flash.py`（纯标准库，tkinter GUI + 可选命令行）：`.\.venv\Scripts\python.exe flash.py` 打开 GUI（「编译+烧录」「仅烧录」「仅编译」按钮，后台线程跑 cmake/OpenOCD，日志实时滚动，完成后弹窗提示）；无界面用 `--build-only` / `--no-build`，`-h` 看帮助。默认先 `cmake --build build/Debug` 再按下方现役 OpenOCD 参数烧录 `build/Debug/chaox.elf`（`reset run` 收尾，成功判据为 `Programming Finished` + `Verified OK`）；OpenOCD 按 `OPENOCD` 环境变量 → WinGet xPack 目录 → PATH 查找。日志写到 `build/tmp/flash-*.log`。
+
 ### 烧录与探测板子
 
 探针是 **CMSIS-DAP**（`ARM DAPLink CMSIS-DAP`，本机 Unique ID `65566DBE`），**不是 ST-Link**；`STM32_Programmer_CLI` 未安装，`.vscode/launch.json` 的 `stlinkgdbtarget` 与下面这条老命令都用不了，留着备查：
