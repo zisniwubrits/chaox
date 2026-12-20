@@ -32,6 +32,11 @@ extern "C" {
 #define MISSION_YAW_HOLD_KP                8.0f    /* 航向保持比例增益（PWM / deg） */
 #define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
 
+/* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
+#define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
+#define MISSION_ALIGN0_EARLY_YAW_DEG       18.0f   /* 回正 0° 时航向进入 ±18° 内启用中路见线提前交接 */
+#define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
+
 /* 原地闭环转向 PD 粗调 + 双向停-测-点动精调参数 */
 #define MISSION_TURN_KP                    4.5f    /* 原地转向比例增益（PWM / deg） */
 #define MISSION_TURN_KD                    0.18f   /* 角速度前瞻刹车系数（s，提前 180 ms 预测滑行角） */
@@ -104,7 +109,7 @@ extern "C" {
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
 #define MISSION_GAP_PIVOT_ALIGN_MS         280U    /* 检测到断线端后沿 0° 继续前移时长（ms，对齐断线端旋转轴心） */
 #define MISSION_GAP_REJOIN_ADVANCE_MS      100U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，微前移即停住回正 0°，避免冲过水平线） */
-#define MISSION_GAP_LINE_HIT_FRAMES        10U     /* 空白区见线提前退出所需连续压黑帧数（连续 10 ms 压黑确认踩上 2 号线，防污点误触发） */
+#define MISSION_GAP_LINE_HIT_FRAMES        5U      /* 空白区见线退出所需连续压黑帧数（连续 5 ms 压黑确认踩上 2 号线，兼顾防毛刺与高速斜穿捕获） */
 #define MISSION_MARK2_YAW_GATE_DEG         25.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
 
 /* ======================== 5. 提示与扩展钩子 ======================== */

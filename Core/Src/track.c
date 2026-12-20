@@ -31,19 +31,19 @@ int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
 static uint8_t LostCnt = 0;
 
 
-/* 路口识别标志：1 = 检测到 ≥3 路稳定黑（十字/单侧 T），只能由 Track_ClearCrossFlag() 清除 */
+/* 路口识别标志：1 = 检测到 ≥4 路稳定黑（十字/短横线），只能由 Track_ClearCrossFlag() 清除 */
 uint8_t Track_CrossFlag = 0;
 
-/* 连续路口帧计数：仅在 ≥3 路稳定黑帧累加，正常帧/全白帧清零 */
+/* 连续路口帧计数：仅在 ≥4 路稳定黑帧累加，正常帧/全白帧清零 */
 static uint8_t Track_CrossCnt = 0;
 
-/* 连续多少帧 ≥3 路稳定黑判为路口：必须是**连续**帧，中间只要夹了一帧全白或正常帧就重新计数。
-   线宽只有 0.75–0.9 cm，正常循迹只压 1–2 路；任意至少 3 路压黑即视为十字/单侧 T 字横带（车身偏转时也可能触发）。
+/* 连续多少帧 ≥4 路稳定黑判为路口：必须是**连续**帧，中间只要夹了一帧全白或正常帧就重新计数。
+   与 MISSION_CROSS_BLACK_MIN_CNT=4U 对齐，3 路连续压黑不再误冻结误差，正常计算重心。
    实测取 2 时，相隔很远的两次孤立黑帧会凑满计数并锁存，故提到 3。 */
 #define TRACK_CROSS_CNT 3
 
-/* 五路中至少 3 路稳定黑即视为横向黑带（十字/单侧 T 字路口） */
-#define TRACK_CROSS_MIN 3
+/* 五路中至少 4 路稳定黑即视为横向黑带（十字/短横线） */
+#define TRACK_CROSS_MIN 4
 
 /* 读第 idx 路探头的原始电平：1 白底，0 黑线 */
 static uint8_t Track_ReadRaw(uint8_t idx)
@@ -188,13 +188,12 @@ uint8_t Track_Read(void)
 
     if(BlackCnt >= TRACK_CROSS_MIN)
     {
-        /* 任意至少 3 路压黑：十字/单侧 T 字横向黑带（车身偏转时也可能触发），误差沿用上一次的结果；
-           正常循迹线宽只压 1–2 路，不会进这里 */
+        /* 任意至少 4 路压黑：十字/短横线横向黑带，误差沿用上一次的结果 */
         LostCnt = 0;
         Lost_Flag = 0;
         MiddleSensor = 1;
 
-        /* 路口判定：连续 TRACK_CROSS_CNT 帧 ≥3 路稳定黑即置位，之后锁存 */
+        /* 路口判定：连续 TRACK_CROSS_CNT 帧 ≥4 路稳定黑即置位，之后锁存 */
         if(Track_CrossCnt < 0xFF)
             Track_CrossCnt++;
 
@@ -204,8 +203,114 @@ uint8_t Track_Read(void)
         return 1;
     }
 
-    /* 正常帧（1–2 路压黑，非全白）：连续路口计数清零 */
+    /* 正常帧（1–3 路压黑，非全白）：连续路口计数清零 */
     Track_CrossCnt = 0;
+
+    /* 意外孤立杂点过滤：2–3 路压黑时若出现不连续黑块，仅保留最可信的一段连续黑块 */
+    if(BlackCnt >= 2 && BlackCnt <= 3)
+    {
+        uint8_t seg_start[3];
+        uint8_t seg_len[3];
+        uint8_t seg_cnt = 0;
+
+        i = 0;
+        while(i < TRACK_NUM)
+        {
+            if(f[i] == 0)
+            {
+                uint8_t start = i;
+                while(i < TRACK_NUM && f[i] == 0)
+                    i++;
+                seg_start[seg_cnt] = start;
+                seg_len[seg_cnt] = (uint8_t)(i - start);
+                seg_cnt++;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        if(seg_cnt > 1)
+        {
+            uint8_t best = 0;
+            uint8_t found_mid = 0;
+            uint8_t s;
+
+            /* 优先保留包含中间传感器 S2 的连续黑块 */
+            for(s = 0; s < seg_cnt; s++)
+            {
+                if(seg_start[s] <= TRACK_MIDDLE_IDX &&
+                   (uint8_t)(seg_start[s] + seg_len[s]) > TRACK_MIDDLE_IDX)
+                {
+                    best = s;
+                    found_mid = 1;
+                    break;
+                }
+            }
+
+            /* 若均不含 S2，保留离上一次有效误差/方向最近的一段（同距离优先长段、再优先近中） */
+            if(!found_mid)
+            {
+                int16_t ref_err = (Track_Error != 0)
+                                ? (int16_t)Track_Error
+                                : (int16_t)((int16_t)LastDirection * 4);
+                int16_t best_dist = 0x7FFF;
+                uint8_t best_len = 0;
+                int16_t best_abs = 0x7FFF;
+
+                for(s = 0; s < seg_cnt; s++)
+                {
+                    int16_t wsum = 0;
+                    int16_t seg_err;
+                    int16_t dist;
+                    int16_t abs_seg;
+                    uint8_t k;
+
+                    for(k = seg_start[s]; k < (uint8_t)(seg_start[s] + seg_len[s]); k++)
+                        wsum += Track_Weight[k];
+
+                    if(wsum >= 0)
+                        seg_err = (int16_t)((wsum * 8 + seg_len[s]) / (int16_t)(seg_len[s] * 2));
+                    else
+                        seg_err = (int16_t)((wsum * 8 - seg_len[s]) / (int16_t)(seg_len[s] * 2));
+
+                    dist = seg_err - ref_err;
+                    if(dist < 0)
+                        dist = (int16_t)(-dist);
+
+                    abs_seg = (seg_err < 0) ? (int16_t)(-seg_err) : seg_err;
+
+                    if(dist < best_dist ||
+                       (dist == best_dist && seg_len[s] > best_len) ||
+                       (dist == best_dist && seg_len[s] == best_len && abs_seg < best_abs))
+                    {
+                        best = s;
+                        best_dist = dist;
+                        best_len = seg_len[s];
+                        best_abs = abs_seg;
+                    }
+                }
+            }
+
+            /* 滤除其余杂点段，重算 BlackCnt 与 WeightSum，保证与 f[] 一致 */
+            BlackCnt = 0;
+            WeightSum = 0;
+            for(i = 0; i < TRACK_NUM; i++)
+            {
+                if(i >= seg_start[best] && i < (uint8_t)(seg_start[best] + seg_len[best]))
+                {
+                    f[i] = 0;
+                    BlackCnt++;
+                    WeightSum += Track_Weight[i];
+                }
+                else
+                {
+                    f[i] = 1;
+                }
+            }
+        }
+    }
 
     LostCnt = 0;
     Lost_Flag = 0;
