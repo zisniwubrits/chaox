@@ -45,6 +45,8 @@ extern "C" {
 #define MISSION_CALIB_LED_PERIOD_MS        80U     /* 校准/等待发车期间 PA12 快闪半周期（ms） */
 
 /* ======================== 3. 视觉识别参数 ======================== */
+#define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉测试模式（跳过 USART3，短停后直接使用预设数字） */
+#define MISSION_NO_VISION_PAUSE_MS         300U    /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 

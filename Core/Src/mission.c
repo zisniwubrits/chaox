@@ -82,7 +82,9 @@ static uint8_t         s_d3             = MISSION_FALLBACK_D3;
 static uint8_t         s_exit_node      = 9U;
 
 /* 视觉停车识别计时 */
+#if (MISSION_NO_VISION_MODE == 0U)
 static uint32_t        s_recog_retry_tick = 0U;
+#endif
 
 /* 运动辅助变量 */
 static float           s_target_yaw     = 0.0f;
@@ -194,9 +196,13 @@ static void Mission_StartRecog(uint8_t stage_id, Mission_State_t next_state, uin
 {
     Motor_Stop();
     Mission_LedSet(1U);
+#if (MISSION_NO_VISION_MODE != 0U)
+    (void)stage_id;
+#else
     Vision_ClearResult();
     (void)Vision_SendRequest(stage_id);
     s_recog_retry_tick = now;
+#endif
     Mission_EnterState(next_state, now);
 }
 
@@ -206,9 +212,20 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
                                  uint8_t *out_digit,
                                  uint32_t now)
 {
-    uint8_t digit = 0U;
-
     Motor_Stop();
+
+#if (MISSION_NO_VISION_MODE != 0U)
+    (void)stage_id;
+    if ((uint32_t)(now - s_state_tick) >= MISSION_NO_VISION_PAUSE_MS)
+    {
+        *out_digit = fallback_digit;
+        Mission_LedSet(0U);
+        return 1U;
+    }
+
+    return 0U;
+#else
+    uint8_t digit = 0U;
 
     if (Vision_GetStageDigit(stage_id, &digit) != 0U)
     {
@@ -231,6 +248,7 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
     }
 
     return 0U;
+#endif
 }
 
 /* ======================== 4 个非阻塞运动原语 ======================== */
@@ -368,7 +386,9 @@ void Mission_Init(void)
     Mission_BuzzerSet(0U);
     Mission_LedSet(1U);
 
+#if (MISSION_NO_VISION_MODE == 0U)
     Vision_Init();
+#endif
 
     if (MPU6050_Init() == HAL_OK)
     {
@@ -1071,4 +1091,284 @@ void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3)
 uint8_t Mission_GetExitNode(void)
 {
     return s_exit_node;
+}
+
+/* ======================== MPU6050 / I2C4 冒烟测试 ======================== */
+
+volatile uint8_t  g_imu_smoke_ok       = 0U;
+volatile uint8_t  g_imu_smoke_who_am_i = 0U;
+volatile float    g_imu_smoke_yaw_deg  = 0.0f;
+volatile float    g_imu_smoke_gz_dps   = 0.0f;
+volatile uint32_t g_imu_smoke_i2c_err  = 0U;
+
+typedef enum
+{
+    IMU_SMOKE_FAULT = 0,
+    IMU_SMOKE_HAND_TURN,
+    IMU_SMOKE_MOTOR_WAIT_START,
+    IMU_SMOKE_MOTOR_TURN_P90,
+    IMU_SMOKE_MOTOR_PAUSE_1,
+    IMU_SMOKE_MOTOR_TURN_0A,
+    IMU_SMOKE_MOTOR_PAUSE_2,
+    IMU_SMOKE_MOTOR_TURN_N90,
+    IMU_SMOKE_MOTOR_PAUSE_3,
+    IMU_SMOKE_MOTOR_TURN_0B,
+    IMU_SMOKE_MOTOR_DONE
+} ImuSmoke_State_t;
+
+static ImuSmoke_State_t s_smoke_state         = IMU_SMOKE_FAULT;
+static uint8_t          s_smoke_motor_enable  = 0U;
+static uint32_t         s_smoke_last_imu_tick = 0U;
+static uint32_t         s_smoke_state_tick    = 0U;
+
+static void ImuSmoke_SyncTelemetry(void)
+{
+    MPU6050_Data_t  data;
+    MPU6050_Stats_t stats;
+
+    MPU6050_GetData(&data);
+    MPU6050_GetStats(&stats);
+
+    g_imu_smoke_yaw_deg = Mission_GetYaw();
+    g_imu_smoke_gz_dps  = data.gz_dps;
+    g_imu_smoke_i2c_err = stats.i2c_errors;
+    if (stats.who_am_i != 0U)
+    {
+        g_imu_smoke_who_am_i = stats.who_am_i;
+    }
+}
+
+static void ImuSmoke_EnterFault(uint32_t now)
+{
+    Motor_Stop();
+    g_imu_smoke_ok = 0U;
+    s_smoke_state  = IMU_SMOKE_FAULT;
+    s_led_tick     = now;
+    Mission_LedSet(1U);
+}
+
+void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
+{
+    uint8_t  who_am_i = 0U;
+    uint32_t now;
+
+    Motor_Stop();
+    Mission_BuzzerSet(0U);
+
+    g_imu_smoke_ok       = 0U;
+    g_imu_smoke_who_am_i = 0U;
+    g_imu_smoke_yaw_deg  = 0.0f;
+    g_imu_smoke_gz_dps   = 0.0f;
+    g_imu_smoke_i2c_err  = 0U;
+
+    s_smoke_motor_enable = (enable_motor_test != 0U) ? 1U : 0U;
+
+    if (MPU6050_ReadWhoAmI(&who_am_i) == HAL_OK)
+    {
+        g_imu_smoke_who_am_i = who_am_i;
+    }
+
+    if (MPU6050_Init() != HAL_OK)
+    {
+        ImuSmoke_SyncTelemetry();
+        ImuSmoke_EnterFault(HAL_GetTick());
+        return;
+    }
+
+    /* 通信正常：PA12 LED 常亮，提示保持小车静止进行零偏校准 */
+    Mission_LedSet(1U);
+    if (MPU6050_CalibrateGyroZ(MISSION_CALIB_SAMPLES, MISSION_CALIB_INTERVAL_MS) != HAL_OK)
+    {
+        ImuSmoke_SyncTelemetry();
+        ImuSmoke_EnterFault(HAL_GetTick());
+        return;
+    }
+
+    MPU6050_ResetYaw(0.0f);
+    g_imu_smoke_ok = 1U;
+
+    /* 校准完成：慢闪 3 下（200 ms 亮 / 200 ms 灭 × 3）提示“通信 + 校准 OK” */
+    Mission_LedSet(0U);
+    HAL_Delay(200U);
+    for (uint8_t i = 0U; i < 3U; i++)
+    {
+        Mission_LedSet(1U);
+        HAL_Delay(200U);
+        Mission_LedSet(0U);
+        HAL_Delay(200U);
+    }
+
+    /* 预读一帧建立在线时间戳并清零航向角 */
+    (void)MPU6050_Update();
+    MPU6050_ResetYaw(0.0f);
+    ImuSmoke_SyncTelemetry();
+
+    now = HAL_GetTick();
+    s_smoke_last_imu_tick = now;
+    s_smoke_state_tick    = now;
+    s_led_tick            = now;
+    Motion_ResetTurn(now);
+
+    s_smoke_state = (s_smoke_motor_enable != 0U) ? IMU_SMOKE_MOTOR_WAIT_START : IMU_SMOKE_HAND_TURN;
+}
+
+void Mission_ImuSmokeTest_Step(void)
+{
+    uint32_t now = HAL_GetTick();
+    uint32_t elapsed = (uint32_t)(now - s_smoke_state_tick);
+
+    if (s_smoke_state == IMU_SMOKE_FAULT)
+    {
+        Motor_Stop();
+        Mission_LedBlink(now, 100U);
+        return;
+    }
+
+    /* 10 ms 固定周期更新 IMU 并刷新全局观测变量 */
+    if ((uint32_t)(now - s_smoke_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
+    {
+        s_smoke_last_imu_tick = now;
+        (void)MPU6050_Update();
+        ImuSmoke_SyncTelemetry();
+    }
+
+    /* 运行中失联监测：连续 300 ms 无有效读数立即停机并急闪报警 */
+    if (MPU6050_IsOnline(300U) == 0U)
+    {
+        ImuSmoke_EnterFault(now);
+        return;
+    }
+
+    switch (s_smoke_state)
+    {
+        /* 模式 A：默认安全手转验证（电机全程不转） */
+        case IMU_SMOKE_HAND_TURN:
+        {
+            float yaw = g_imu_smoke_yaw_deg;
+
+            Motor_Stop();
+            if (yaw >= 45.0f)
+            {
+                /* 逆时针左转 ≥45°：PA12 常亮 */
+                Mission_LedSet(1U);
+            }
+            else if (yaw <= -45.0f)
+            {
+                /* 顺时针右转 ≥45°：双闪（80 亮 / 120 灭 / 80 亮 / 620 灭，周期 900 ms） */
+                uint32_t phase = elapsed % 900U;
+                uint8_t on = (phase < 80U || (phase >= 200U && phase < 280U)) ? 1U : 0U;
+                Mission_LedSet(on);
+            }
+            else
+            {
+                /* 零位附近：单闪心跳（80 亮 / 920 灭，周期 1000 ms） */
+                uint32_t phase = elapsed % 1000U;
+                Mission_LedSet((phase < 80U) ? 1U : 0U);
+            }
+            break;
+        }
+
+        /* 模式 B：落地闭环 ±90° 实测 */
+        case IMU_SMOKE_MOTOR_WAIT_START:
+        {
+            Motor_Stop();
+            Mission_LedSet(0U);
+            if (elapsed >= 1500U)
+            {
+                Motion_ResetTurn(now);
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_TURN_P90;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_TURN_P90:
+        {
+            if (Motion_TurnToHeading(90.0f, now) != 0U)
+            {
+                Motor_Stop();
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_1;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_PAUSE_1:
+        {
+            Motor_Stop();
+            if (elapsed >= 1000U)
+            {
+                Motion_ResetTurn(now);
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_TURN_0A;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_TURN_0A:
+        {
+            if (Motion_TurnToHeading(0.0f, now) != 0U)
+            {
+                Motor_Stop();
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_2;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_PAUSE_2:
+        {
+            Motor_Stop();
+            if (elapsed >= 1000U)
+            {
+                Motion_ResetTurn(now);
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_TURN_N90;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_TURN_N90:
+        {
+            if (Motion_TurnToHeading(-90.0f, now) != 0U)
+            {
+                Motor_Stop();
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_3;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_PAUSE_3:
+        {
+            Motor_Stop();
+            if (elapsed >= 1000U)
+            {
+                Motion_ResetTurn(now);
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_TURN_0B;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_TURN_0B:
+        {
+            if (Motion_TurnToHeading(0.0f, now) != 0U)
+            {
+                Motor_Stop();
+                Mission_LedSet(1U);
+                s_smoke_state_tick = now;
+                s_smoke_state = IMU_SMOKE_MOTOR_DONE;
+            }
+            break;
+        }
+
+        case IMU_SMOKE_MOTOR_DONE:
+        default:
+        {
+            Motor_Stop();
+            Mission_LedSet(1U);
+            break;
+        }
+    }
 }

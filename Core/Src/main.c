@@ -31,7 +31,11 @@
 #include "mission.h"
 
 /* 无机械臂组赛题任务总开关：1u = 启用完整赛题任务状态机；0u = 回退到原有基础五路循迹状态机 */
-#define CHAOX_MISSION_ENABLE 1u
+#define CHAOX_MISSION_ENABLE  1u
+/* 陀螺仪（MPU6050 / I2C4）冒烟测试开关：1u = 上电仅执行 IMU 冒烟测试；0u = 正常执行赛题任务状态机 */
+#define CHAOX_IMU_SMOKE_TEST  1u
+/* IMU 冒烟测试电机开关：0u = 手转安全测（电机不转）；1u = 落地闭环 ±90° 实测 */
+#define CHAOX_IMU_SMOKE_MOTOR 0u
 #define TRIG_PORT GPIOB
 #define TRIG_PIN  GPIO_PIN_15
 #define LED_PORT  GPIOA
@@ -125,7 +129,7 @@ int flag=0;
    或经过 CHAOX_CROSS_ARM_MS 兜底后才武装路口判定。计时用相对 HAL_GetTick() 差值，
    不再用开机 uptime，避免开机超过该值后条件恒真、免疫失效。 */
 #define CHAOX_CROSS_ARM_MS 3000u
-#if !CHAOX_MISSION_ENABLE
+#if (!CHAOX_IMU_SMOKE_TEST && !CHAOX_MISSION_ENABLE)
 static uint8_t CrossArmed = 0;
 static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转向时用 HAL_GetTick() 赋值） */
 #endif
@@ -166,7 +170,7 @@ static uint32_t CrossArmTick = 0;    /* 武装计时起点（上电 / 退出转�
 #if (CHAOX_JUNCTION_TURN_MAX_MS < CHAOX_JUNCTION_TURN_MS)
 #error "CHAOX_JUNCTION_TURN_MAX_MS must be >= CHAOX_JUNCTION_TURN_MS"
 #endif
-#if !CHAOX_MISSION_ENABLE
+#if (!CHAOX_IMU_SMOKE_TEST && !CHAOX_MISSION_ENABLE)
 static uint32_t JunctionStopTick = 0;    /* 进入路口停车状态的时刻 */
 static uint32_t JunctionAdvanceTick = 0; /* 开始直行对齐的时刻 */
 static uint32_t JunctionTurnTick = 0;    /* 开始原地转向的时刻 */
@@ -175,7 +179,7 @@ static uint8_t JunctionConfirmCnt = 0;   /* 出口确认连续计数 */
 #endif
 /* 丢线后先保持最后方向继续前进的容忍时间：全白持续超过它才进 MODE_LOST_BACK 后退找线 */
 #define CHAOX_LOST_FORWARD_MS 400u
-#if !CHAOX_MISSION_ENABLE
+#if (!CHAOX_IMU_SMOKE_TEST && !CHAOX_MISSION_ENABLE)
 static uint32_t LostForwardTick = 0;   /* 开始容忍计时的时刻 */
 static uint8_t LostForwardActive = 0;  /* 1 = 正在容忍计时，用标志而不是 0 时间戳当哨兵 */
 static uint32_t LastTrackTick = 0;     /* 上次执行 Track_Read() 的 ms 节拍，保证固定 1 ms 采样 */
@@ -356,7 +360,9 @@ int main(void)
 
   HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2);
   HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_3);
-#if CHAOX_MISSION_ENABLE
+#if CHAOX_IMU_SMOKE_TEST
+  Mission_ImuSmokeTest_Init(CHAOX_IMU_SMOKE_MOTOR);
+#elif CHAOX_MISSION_ENABLE
   Mission_Init();
 #else
 /* ---- 上电极性诊断：6 段。顺序 1=左前100% 2=左前60% 3=左后60% 4=右前100% 5=右前60% 6=右后60% ---- */
@@ -482,7 +488,9 @@ ModeTick = HAL_GetTick();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-#if CHAOX_MISSION_ENABLE
+#if CHAOX_IMU_SMOKE_TEST
+		Mission_ImuSmokeTest_Step();
+#elif CHAOX_MISSION_ENABLE
 		Mission_Step();
 #else
 #if CHAOX_ULTRASONIC_ENABLE

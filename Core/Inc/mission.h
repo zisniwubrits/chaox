@@ -69,6 +69,17 @@ Mission_State_t Mission_GetState(void);
 void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3);
 uint8_t Mission_GetExitNode(void);
 
+/* MPU6050 / I2C4 冒烟测试观测全局变量（供调试器 / pyOCD 读取） */
+extern volatile uint8_t  g_imu_smoke_ok;
+extern volatile uint8_t  g_imu_smoke_who_am_i;
+extern volatile float    g_imu_smoke_yaw_deg;
+extern volatile float    g_imu_smoke_gz_dps;
+extern volatile uint32_t g_imu_smoke_i2c_err;
+
+/* MPU6050 / I2C4 冒烟测试初始化与非阻塞推进接口 */
+void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test);
+void Mission_ImuSmokeTest_Step(void);
+
 #ifdef __cplusplus
 }
 #endif
