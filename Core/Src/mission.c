@@ -610,7 +610,7 @@ void Mission_Step(void)
 
 #if (MISSION_GAP_PIVOT_ALIGN_MS == 0U)
             Motor_Stop();
-            s_target_yaw = (s_d1 == 2U) ? 45.0f : -45.0f;
+            s_target_yaw = (s_d1 == 2U) ? MISSION_T1_GAP_TURN_DEG : -MISSION_T1_GAP_TURN_DEG;
             Mission_EnterState(MISSION_T1_TURN_45, now);
 #else
             Motion_DriveHeading(0.0f, MISSION_SLOW_SPEED);
@@ -618,7 +618,7 @@ void Mission_Step(void)
             if (elapsed >= MISSION_GAP_PIVOT_ALIGN_MS)
             {
                 Motor_Stop();
-                s_target_yaw = (s_d1 == 2U) ? 45.0f : -45.0f;
+                s_target_yaw = (s_d1 == 2U) ? MISSION_T1_GAP_TURN_DEG : -MISSION_T1_GAP_TURN_DEG;
                 Mission_EnterState(MISSION_T1_TURN_45, now);
             }
 #endif

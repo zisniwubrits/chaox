@@ -69,6 +69,7 @@ extern "C" {
 #define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
 #define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
+#define MISSION_T1_GAP_TURN_DEG            40.0f   /* 任务一断线端穿越空白区转向角（deg，默认 40°） */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
 #define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
 #define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
