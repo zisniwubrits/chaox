@@ -14,6 +14,26 @@
                     "imageFileName": "${command:st-stm32-ide-debug-launch.get-projects-binary-from-context1}"
                 }
             ]
+        },
+        {
+            "type": "cortex-debug",
+            "request": "launch",
+            "name": "CMSIS-DAP: OpenOCD 烧录/调试 (STM32G474)",
+            "servertype": "openocd",
+            "serverpath": "D:/Tools/xpack-openocd-0.12.0-7/bin/openocd.exe",
+            "searchDir": [
+                "D:/Tools/xpack-openocd-0.12.0-7/openocd/scripts"
+            ],
+            "configFiles": [
+                "interface/cmsis-dap.cfg",
+                "target/stm32g4x.cfg"
+            ],
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/chaox.elf",
+            "device": "STM32G474VE",
+            "gdbPath": "C:/Program Files (x86)/Arm GNU Toolchain arm-none-eabi/14.2 rel1/bin/arm-none-eabi-gdb.exe",
+            "runToEntryPoint": "main",
+            "showDevDebugOutput": "none"
         }
     ]
 }
