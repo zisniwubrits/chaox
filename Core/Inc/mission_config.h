@@ -99,7 +99,11 @@ extern "C" {
 #define MISSION_DIST_RETURN_TO_GAP_MAX_CM  165.0f  /* 过十字路口后到 2/3 断线端的最大保护距离 */
 #define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
 
-/* 通用特征检测滤波参数 */
+/* 通用特征检测滤波与转弯圆心对齐参数 */
+#define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 2 ms） */
+#define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
+#define MISSION_GAP_PIVOT_ALIGN_MS         450U    /* 检测到断线端后沿 0° 继续前移时长（ms，把靠后的转弯圆心送到断线端） */
+#define MISSION_GAP_REJOIN_ADVANCE_MS      250U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，把靠后的转弯圆心送近水平线再回正 0°） */
 #define MISSION_GAP_LINE_HIT_FRAMES        3U      /* 空白区见线提前退出所需连续非全白帧数 */
 #define MISSION_MARK2_YAW_GATE_DEG         25.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
 

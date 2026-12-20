@@ -73,6 +73,23 @@ uint8_t Track_IsAllBlack(void)
 }
 
 
+/* 瞬时读取 5 路原始灰度，返回当前压黑的路数（0..5）。
+   不走 Track_Filter，极性与 Track_IsAllBlack() 一致（引脚高电平=黑线，Track_ReadRaw()==0）。 */
+uint8_t Track_BlackCount(void)
+{
+    uint8_t i;
+    uint8_t black = 0;
+
+    for(i = 0; i < TRACK_NUM; i++)
+    {
+        if(Track_ReadRaw(i) == 0)
+            black++;
+    }
+
+    return black;
+}
+
+
 /* 瞬时路口判据（不走滤波）：五路中黑的路数 ≥ TRACK_CROSS_MIN 返回 1，否则 0。
    用于起步免疫：压在横带/十字/单侧 T 上上电时先不武装路口判定。约定沿用 Track_ReadRaw（0 = 检测到黑）。 */
 uint8_t Track_IsJunctionPattern(void)

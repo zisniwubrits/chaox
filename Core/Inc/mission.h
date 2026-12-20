@@ -16,8 +16,10 @@ typedef enum
     MISSION_T1_TO_MARK1,          /* 起点实线循迹至 1 号短横线 */
     MISSION_T1_RECOG_D1,          /* 1 号短横线停车识别 d1 */
     MISSION_T1_TO_GAP_END,        /* 1 号短横线实线循迹至断线端 */
+    MISSION_T1_GAP_ALIGN,         /* 断线端检测到后直行对齐靠后转弯圆心 */
     MISSION_T1_TURN_45,           /* 断线端原地转向 +45°(d1=2) 或 -45°(d1=3) */
     MISSION_T1_CROSS_GAP,         /* 定航向直行穿越 45 cm 空白区（见线提前退出） */
+    MISSION_T1_GAP_REJOIN_ADVANCE,/* 空白区见线后沿 ±45° 前移对齐，再回正 0° */
     MISSION_T1_ALIGN_0,           /* 接上 2/3 水平线后回正 0° */
 
     /* 任务 2：2 号识别 d2∈{4,5} + 正五边形绕圈 + 回主路 */
