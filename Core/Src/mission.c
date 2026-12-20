@@ -679,10 +679,6 @@ void Mission_Step(void)
                     Mission_LedSet(1U);
                     Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
                 }
-                else if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM))
-                {
-                    Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
-                }
             }
             break;
         }
