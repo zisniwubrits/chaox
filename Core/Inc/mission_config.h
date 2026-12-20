@@ -105,6 +105,10 @@ extern "C" {
 #define MISSION_BUZZER_PORT                GPIOC
 #define MISSION_BUZZER_PIN                 GPIO_PIN_4
 
+/* MPU6050 冒烟测试 USART3 串口实时打印配置 */
+#define MISSION_IMU_SMOKE_PRINT_UART       1U      /* 1U = 开启通过 USART3 打印冒烟测试角度与状态 */
+#define MISSION_IMU_SMOKE_PRINT_PERIOD_MS  100U    /* 正常态 100 ms / 10 Hz 打印一次 */
+
 #if (MISSION_RETURN_SIDE != 2U) && (MISSION_RETURN_SIDE != 3U)
 #error "MISSION_RETURN_SIDE must be 2U or 3U"
 #endif

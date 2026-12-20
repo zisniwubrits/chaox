@@ -5,6 +5,10 @@
 #include "track.h"
 #include "mpu6050.h"
 #include "vision_uart.h"
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+#include "usart.h"
+#include <stdio.h>
+#endif
 
 /*
  * 无机械臂组完整赛题任务状态机与非阻塞运动原语实现。
@@ -1120,6 +1124,45 @@ static ImuSmoke_State_t s_smoke_state         = IMU_SMOKE_FAULT;
 static uint8_t          s_smoke_motor_enable  = 0U;
 static uint32_t         s_smoke_last_imu_tick = 0U;
 static uint32_t         s_smoke_state_tick    = 0U;
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+static uint32_t         s_smoke_last_print_tick = 0U;
+
+typedef struct
+{
+    const char *sign;
+    long        whole;
+    long        frac;
+} ImuSmoke_Fix2_t;
+
+static ImuSmoke_Fix2_t ImuSmoke_SplitFloat2(float val)
+{
+    ImuSmoke_Fix2_t out;
+    int32_t scaled = (int32_t)(val * 100.0f + ((val >= 0.0f) ? 0.5f : -0.5f));
+
+    if (scaled < 0)
+    {
+        out.sign = "-";
+        scaled   = -scaled;
+    }
+    else
+    {
+        out.sign = "";
+    }
+
+    out.whole = (long)(scaled / 100);
+    out.frac  = (long)(scaled % 100);
+    return out;
+}
+
+static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
+{
+    if (len > 0)
+    {
+        uint16_t tx_len = (len < (int)cap) ? (uint16_t)len : (uint16_t)(cap - 1U);
+        (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 10U);
+    }
+}
+#endif
 
 static void ImuSmoke_SyncTelemetry(void)
 {
@@ -1144,6 +1187,9 @@ static void ImuSmoke_EnterFault(uint32_t now)
     g_imu_smoke_ok = 0U;
     s_smoke_state  = IMU_SMOKE_FAULT;
     s_led_tick     = now;
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    s_smoke_last_print_tick = now;
+#endif
     Mission_LedSet(1U);
 }
 
@@ -1151,6 +1197,10 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
 {
     uint8_t  who_am_i = 0U;
     uint32_t now;
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    char     buf[64];
+    int      len;
+#endif
 
     Motor_Stop();
     Mission_BuzzerSet(0U);
@@ -1171,18 +1221,49 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     if (MPU6050_Init() != HAL_OK)
     {
         ImuSmoke_SyncTelemetry();
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+        len = snprintf(buf, sizeof(buf),
+                       "[IMU] INIT FAIL who=0x%02X err=%lu\r\n",
+                       (unsigned int)g_imu_smoke_who_am_i,
+                       (unsigned long)g_imu_smoke_i2c_err);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+#endif
         ImuSmoke_EnterFault(HAL_GetTick());
         return;
     }
+
+    ImuSmoke_SyncTelemetry();
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    len = snprintf(buf, sizeof(buf),
+                   "[IMU] WHO_AM_I=0x%02X calibrating...\r\n",
+                   (unsigned int)g_imu_smoke_who_am_i);
+    ImuSmoke_UartSend(buf, len, sizeof(buf));
+#endif
 
     /* 通信正常：PA12 LED 常亮，提示保持小车静止进行零偏校准 */
     Mission_LedSet(1U);
     if (MPU6050_CalibrateGyroZ(MISSION_CALIB_SAMPLES, MISSION_CALIB_INTERVAL_MS) != HAL_OK)
     {
         ImuSmoke_SyncTelemetry();
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+        len = snprintf(buf, sizeof(buf),
+                       "[IMU] CALIB FAIL err=%lu\r\n",
+                       (unsigned long)g_imu_smoke_i2c_err);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+#endif
         ImuSmoke_EnterFault(HAL_GetTick());
         return;
     }
+
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    {
+        ImuSmoke_Fix2_t bias_f = ImuSmoke_SplitFloat2(MPU6050_GetGyroZBias());
+        len = snprintf(buf, sizeof(buf),
+                       "[IMU] CALIB OK bias=%s%ld.%02ld dps\r\n",
+                       bias_f.sign, bias_f.whole, bias_f.frac);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+    }
+#endif
 
     MPU6050_ResetYaw(0.0f);
     g_imu_smoke_ok = 1U;
@@ -1207,6 +1288,9 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     s_smoke_last_imu_tick = now;
     s_smoke_state_tick    = now;
     s_led_tick            = now;
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    s_smoke_last_print_tick = now;
+#endif
     Motion_ResetTurn(now);
 
     s_smoke_state = (s_smoke_motor_enable != 0U) ? IMU_SMOKE_MOTOR_WAIT_START : IMU_SMOKE_HAND_TURN;
@@ -1221,6 +1305,20 @@ void Mission_ImuSmokeTest_Step(void)
     {
         Motor_Stop();
         Mission_LedBlink(now, 100U);
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+        if ((uint32_t)(now - s_smoke_last_print_tick) >= 500U)
+        {
+            char buf[64];
+            int len;
+
+            s_smoke_last_print_tick = now;
+            len = snprintf(buf, sizeof(buf),
+                           "[IMU] FAULT who=0x%02X err=%lu\r\n",
+                           (unsigned int)g_imu_smoke_who_am_i,
+                           (unsigned long)g_imu_smoke_i2c_err);
+            ImuSmoke_UartSend(buf, len, sizeof(buf));
+        }
+#endif
         return;
     }
 
@@ -1238,6 +1336,24 @@ void Mission_ImuSmokeTest_Step(void)
         ImuSmoke_EnterFault(now);
         return;
     }
+
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    if ((uint32_t)(now - s_smoke_last_print_tick) >= MISSION_IMU_SMOKE_PRINT_PERIOD_MS)
+    {
+        char buf[80];
+        ImuSmoke_Fix2_t yaw_f = ImuSmoke_SplitFloat2(g_imu_smoke_yaw_deg);
+        ImuSmoke_Fix2_t gz_f  = ImuSmoke_SplitFloat2(g_imu_smoke_gz_dps);
+        int len;
+
+        s_smoke_last_print_tick = now;
+        len = snprintf(buf, sizeof(buf),
+                       "[IMU] yaw=%s%ld.%02ld deg | gz=%s%ld.%02ld dps | err=%lu\r\n",
+                       yaw_f.sign, yaw_f.whole, yaw_f.frac,
+                       gz_f.sign, gz_f.whole, gz_f.frac,
+                       (unsigned long)g_imu_smoke_i2c_err);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+    }
+#endif
 
     switch (s_smoke_state)
     {
