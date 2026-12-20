@@ -134,6 +134,14 @@ static float Mission_GetYawWrapped(void)
     return MPU6050_AngleDiff(Mission_GetYaw(), 0.0f);
 }
 
+/* 读取统一符号约定下的 Z 轴实时角速度（°/s，逆时针左转为正、顺时针右转为负） */
+static float Mission_GetGyroZ(void)
+{
+    MPU6050_Data_t d;
+    MPU6050_GetData(&d);
+    return d.gz_dps * MISSION_YAW_SIGN;
+}
+
 static void Mission_LedSet(uint8_t on)
 {
     s_led_on = (on != 0U) ? 1U : 0U;
@@ -304,13 +312,12 @@ static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
 }
 
-/* 4. IMU 闭环原地转向：容差内稳定 MISSION_TURN_SETTLE_MS 或超时保护即返回 1 */
+/* 4. IMU 闭环原地转向：基于实时角速度 gz 的 PD 提前刹车 + 近目标微脉冲精对准 */
 static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
 {
-    float err = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
-    float abs_err = Mission_Fabs(err);
+    uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
 
-    if ((uint32_t)(now - s_turn_start_tick) >= MISSION_TURN_TIMEOUT_MS)
+    if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
     {
         Motor_Stop();
         return 1U;
@@ -323,33 +330,74 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
         return 0U;
     }
 
+    float err     = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
+    float abs_err = Mission_Fabs(err);
+    float gz      = Mission_GetGyroZ();
+    float abs_gz  = Mission_Fabs(gz);
+
+    /* 到位判据：角度进入容差且角速度基本停稳后，连续保持 MISSION_TURN_SETTLE_MS 才退出 */
     if (abs_err <= MISSION_TURN_TOL_DEG)
     {
         Motor_Stop();
-        if (s_turn_settling == 0U)
+        if (abs_gz <= MISSION_TURN_STOP_GZ_DPS)
         {
-            s_turn_settling    = 1U;
-            s_turn_settle_tick = now;
+            if (s_turn_settling == 0U)
+            {
+                s_turn_settling    = 1U;
+                s_turn_settle_tick = now;
+            }
+            else if ((uint32_t)(now - s_turn_settle_tick) >= MISSION_TURN_SETTLE_MS)
+            {
+                return 1U;
+            }
         }
-        else if ((uint32_t)(now - s_turn_settle_tick) >= MISSION_TURN_SETTLE_MS)
+        else
         {
-            return 1U;
+            s_turn_settling = 0U;
         }
         return 0U;
     }
 
     s_turn_settling = 0U;
 
-    int16_t pwm = Mission_ClampI16((int32_t)(abs_err * MISSION_TURN_KP),
-                                   MISSION_TURN_MIN_PWM,
-                                   MISSION_TURN_MAX_PWM);
-
-    /* 软启动斜坡：转向开始前 MISSION_TURN_RAMP_MS 内将输出上限从 400 线性爬升至目标 PWM */
-    uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
-    if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
+    /* 角速度前瞻刹车：当前角速度的惯性已足够滑到目标点时立即滑行刹车，不反向猛踢 */
+    float pd_err = err - (MISSION_TURN_KD * gz);
+    if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
     {
-        int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
-        pwm = (int16_t)ramp_pwm;
+        Motor_Stop();
+        return 0U;
+    }
+
+    int16_t pwm;
+    if (abs_err <= MISSION_TURN_FINE_DEG)
+    {
+        /* 近目标微脉冲区：仍在滑行则等停稳，否则 35 ms 轻推 / 65 ms 停顿精对准 */
+        if (abs_gz > MISSION_TURN_STOP_GZ_DPS)
+        {
+            Motor_Stop();
+            return 0U;
+        }
+
+        if ((turn_elapsed % MISSION_TURN_PULSE_PERIOD_MS) >= MISSION_TURN_PULSE_ON_MS)
+        {
+            Motor_Stop();
+            return 0U;
+        }
+
+        pwm = MISSION_TURN_MIN_PWM;
+    }
+    else
+    {
+        /* 远距主转向区：按前瞻误差比例输出，并保留起转软斜坡 */
+        pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
+                               MISSION_TURN_MIN_PWM,
+                               MISSION_TURN_MAX_PWM);
+
+        if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
+        {
+            int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
+            pwm = (int16_t)ramp_pwm;
+        }
     }
 
     if (err > 0.0f)

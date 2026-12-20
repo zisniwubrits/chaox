@@ -13,8 +13,8 @@ extern "C" {
 /* ======================== 1. 速度与电机参数 ======================== */
 #define MISSION_BASE_SPEED                 400     /* 巡航基准 PWM（0..999，400 为实测电机起转门槛） */
 #define MISSION_SLOW_SPEED                 420     /* 空白区/精细段直行 PWM（略高于起转门槛，保证稳定起步） */
-#define MISSION_TURN_MIN_PWM               440     /* 原地闭环转向最小 PWM（克服静摩擦） */
-#define MISSION_TURN_MAX_PWM               560     /* 原地闭环转向最大 PWM（削减浪涌并防过冲） */
+#define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（克服静摩擦） */
+#define MISSION_TURN_MAX_PWM               520     /* 原地闭环转向最大 PWM（略降峰值转速减小惯性） */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
 /* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
@@ -32,11 +32,16 @@ extern "C" {
 #define MISSION_YAW_HOLD_KP                8.0f    /* 航向保持比例增益（PWM / deg） */
 #define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
 
-/* 原地闭环转向 P 控制参数 */
-#define MISSION_TURN_KP                    5.5f    /* 原地转向比例增益（PWM / deg） */
+/* 原地闭环转向 PD + 近目标微脉冲控制参数 */
+#define MISSION_TURN_KP                    5.0f    /* 原地转向比例增益（PWM / deg） */
+#define MISSION_TURN_KD                    0.10f   /* 角速度前瞻刹车系数（s，相当于提前 100 ms 预测滑行角） */
+#define MISSION_TURN_FINE_DEG              15.0f   /* 进入 ±15° 近目标微调区阈值（deg） */
+#define MISSION_TURN_STOP_GZ_DPS           18.0f   /* 判定已基本停稳的角速度阈值（°/s） */
+#define MISSION_TURN_PULSE_PERIOD_MS       100U    /* 近目标微调脉冲周期（ms） */
+#define MISSION_TURN_PULSE_ON_MS           35U     /* 近目标微调脉冲导通时间（ms，35 ms 轻推 / 65 ms 停顿） */
 #define MISSION_TURN_RAMP_MS               120U    /* 原地转向起转软斜坡时间（ms） */
-#define MISSION_TURN_TOL_DEG               3.5f    /* 转向到位容差（deg） */
-#define MISSION_TURN_SETTLE_MS             80U     /* 容差内稳定保持时间（ms，兼作刹车缓冲） */
+#define MISSION_TURN_TOL_DEG               3.0f    /* 转向到位容差（deg） */
+#define MISSION_TURN_SETTLE_MS             100U    /* 容差内稳定保持时间（ms，兼作刹车缓冲） */
 #define MISSION_TURN_TIMEOUT_MS            2500U   /* 单次转向最大超时保护（ms） */
 
 /* 上电静止陀螺仪零偏校准与发车延迟 */
