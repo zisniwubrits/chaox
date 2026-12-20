@@ -13,8 +13,8 @@ extern "C" {
 /* ======================== 1. 速度与电机参数 ======================== */
 #define MISSION_BASE_SPEED                 400     /* 巡航基准 PWM（0..999，400 为实测电机起转门槛） */
 #define MISSION_SLOW_SPEED                 420     /* 空白区/精细段直行 PWM（略高于起转门槛，保证稳定起步） */
-#define MISSION_TURN_MIN_PWM               450     /* 原地闭环转向最小 PWM（确保克服 4 轮静摩擦） */
-#define MISSION_TURN_MAX_PWM               490     /* 原地闭环转向最大 PWM（降低粗调峰值转速，显著压低首冲） */
+#define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
+#define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
 /* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
@@ -34,21 +34,17 @@ extern "C" {
 
 /* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
 #define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
-#define MISSION_ALIGN0_EARLY_YAW_DEG       18.0f   /* 回正 0° 时航向进入 ±18° 内启用中路见线提前交接 */
+#define MISSION_ALIGN0_EARLY_YAW_DEG       22.0f   /* 回正 0° 时航向进入 ±22° 内启用中路见线提前交接 */
 #define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
 
-/* 原地闭环转向 PD 粗调 + 双向停-测-点动精调参数 */
+/* 原地闭环单次连续顺滑 PD 转向参数 */
 #define MISSION_TURN_KP                    4.5f    /* 原地转向比例增益（PWM / deg） */
-#define MISSION_TURN_KD                    0.18f   /* 角速度前瞻刹车系数（s，提前 180 ms 预测滑行角） */
-#define MISSION_TURN_FINE_DEG              22.0f   /* 进入 ±22° 双向停-测-点动精调区阈值（deg） */
+#define MISSION_TURN_KD                    0.14f   /* 角速度前瞻刹车系数（s，连续前瞻提前收油滑停） */
 #define MISSION_TURN_STOP_GZ_DPS           15.0f   /* 判定已基本停稳的角速度阈值（°/s） */
-#define MISSION_TURN_NUDGE_PWM             480     /* 双向点动微调 PWM（确保克服静摩擦起转） */
-#define MISSION_TURN_PULSE_PERIOD_MS       200U    /* 双向点动周期（ms：55 ms 推 + 145 ms 停稳测角度） */
-#define MISSION_TURN_PULSE_ON_MS           55U     /* 单次点动脉宽（ms） */
 #define MISSION_TURN_RAMP_MS               120U    /* 原地转向起转软斜坡时间（ms） */
-#define MISSION_TURN_TOL_DEG               3.5f    /* 转向到位容差（deg） */
-#define MISSION_TURN_SETTLE_MS             150U    /* 容差内停稳保持时间（ms，稳定后才确认到位） */
-#define MISSION_TURN_TIMEOUT_MS            5000U   /* 单次转向最大超时保护（ms，给双向微调留足时间） */
+#define MISSION_TURN_TOL_DEG               5.0f    /* 转向到位容差（deg，一次滑停落入 ±5° 内直接确认到位） */
+#define MISSION_TURN_SETTLE_MS             80U     /* 容差内停稳保持时间（ms，稳定后确认到位） */
+#define MISSION_TURN_TIMEOUT_MS            3000U   /* 单次转向最大超时保护（ms） */
 
 /* 上电静止陀螺仪零偏校准与发车延迟 */
 #define MISSION_CALIB_SAMPLES              200U    /* Z 轴零偏校准采样点数 */

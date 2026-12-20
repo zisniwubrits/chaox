@@ -341,7 +341,7 @@ static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
 }
 
-/* 4. IMU 闭环原地转向：远距 PD 提前刹车 + 近目标双向停-测-点动精对准 */
+/* 4. IMU 闭环原地转向：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停 */
 static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
 {
     uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
@@ -364,7 +364,7 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     float gz      = Mission_GetGyroZ();
     float abs_gz  = Mission_Fabs(gz);
 
-    /* 到位锁定：角度进入容差且角速度停稳，连续保持 MISSION_TURN_SETTLE_MS 才确认到位 */
+    /* 到位锁定：角度进入容差且角速度停稳，连续保持 MISSION_TURN_SETTLE_MS 确认到位 */
     if (abs_err <= MISSION_TURN_TOL_DEG)
     {
         Motor_Stop();
@@ -389,43 +389,23 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
 
     s_turn_settling = 0U;
 
-    int16_t pwm;
-    if (abs_err <= MISSION_TURN_FINE_DEG)
+    /* 连续前瞻滑停：当前顺滑转动产生的惯性已足够滑入目标角度时立即收油滑停 */
+    float pd_err = err - (MISSION_TURN_KD * gz);
+    if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
     {
-        /* 双向点动精调区（±22° 内）：欠转或过冲均先等停稳，再按 55 ms 推 / 145 ms 停测迭代微调 */
-        if (abs_gz > MISSION_TURN_STOP_GZ_DPS)
-        {
-            Motor_Stop();
-            return 0U;
-        }
-
-        if ((turn_elapsed % MISSION_TURN_PULSE_PERIOD_MS) >= MISSION_TURN_PULSE_ON_MS)
-        {
-            Motor_Stop();
-            return 0U;
-        }
-
-        pwm = MISSION_TURN_NUDGE_PWM;
+        Motor_Stop();
+        return 0U;
     }
-    else
+
+    /* 连续平滑驱动 + 起转软斜坡 */
+    int16_t pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
+                                   MISSION_TURN_MIN_PWM,
+                                   MISSION_TURN_MAX_PWM);
+
+    if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
     {
-        /* 远距粗调区：基于实时角速度 gz 的前瞻刹车，惯性已足够滑向目标时立即停机滑行 */
-        float pd_err = err - (MISSION_TURN_KD * gz);
-        if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
-        {
-            Motor_Stop();
-            return 0U;
-        }
-
-        pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
-                               MISSION_TURN_MIN_PWM,
-                               MISSION_TURN_MAX_PWM);
-
-        if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
-        {
-            int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
-            pwm = (int16_t)ramp_pwm;
-        }
+        int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
+        pwm = (int16_t)ramp_pwm;
     }
 
     if (err > 0.0f)
@@ -716,7 +696,7 @@ void Mission_Step(void)
 
             Track_ClearCrossFlag();
 
-            /* 航向进入 ±18° 内且中路 S2 连续压黑 3 ms：已正对 2 号线，立刻停转归零并无缝交接循迹 */
+            /* 航向进入 ±22° 内且中路 S2 连续压黑 3 ms：已正对 2 号线，立刻停转归零并无缝交接循迹 */
             if (yaw_err <= MISSION_ALIGN0_EARLY_YAW_DEG)
             {
                 if (track_tick != 0U)
