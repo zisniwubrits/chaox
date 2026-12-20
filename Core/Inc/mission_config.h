@@ -32,6 +32,11 @@ extern "C" {
 #define MISSION_YAW_HOLD_KP                8.0f    /* 航向保持比例增益（PWM / deg） */
 #define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
 
+/* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
+#define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
+#define MISSION_ALIGN0_EARLY_YAW_DEG       18.0f   /* 回正 0° 时航向进入 ±18° 内启用中路见线提前交接 */
+#define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
+
 /* 原地闭环转向 PD 粗调 + 双向停-测-点动精调参数 */
 #define MISSION_TURN_KP                    4.5f    /* 原地转向比例增益（PWM / deg） */
 #define MISSION_TURN_KD                    0.18f   /* 角速度前瞻刹车系数（s，提前 180 ms 预测滑行角） */

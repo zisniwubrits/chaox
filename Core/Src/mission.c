@@ -291,14 +291,16 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 
 /* ======================== 4 个非阻塞运动原语 ======================== */
 
-/* 1. 实线循迹：基于 1 ms Track_Read() + PID_Calc(Track_Error) */
+/* 1. 实线循迹：基于 1 ms Track_Read() + PID_Calc(Track_Error) + 陀螺仪 Z 轴角速度阻尼 */
 static void Motion_FollowSolid(uint8_t track_updated)
 {
     if (track_updated != 0U)
     {
-        float pid = PID_Calc((float)Track_Error);
-        int16_t left_pwm  = Mission_ClampI16((int32_t)((float)MISSION_BASE_SPEED - pid), 0, MISSION_MOTOR_PWM_MAX);
-        int16_t right_pwm = Mission_ClampI16((int32_t)((float)MISSION_BASE_SPEED + pid), 0, MISSION_MOTOR_PWM_MAX);
+        float gz_damp = (s_imu_online != 0U) ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ()) : 0.0f;
+        float pid = PID_Calc((float)Track_Error) - gz_damp;
+        int16_t diff = Mission_ClampI16((int32_t)pid, -320, 320);
+        int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+        int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         LeftMotor(left_pwm);
         RightMotor(right_pwm);
     }
@@ -329,9 +331,11 @@ static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
     else if (track_updated != 0U)
     {
-        float pid = PID_Calc((float)Track_Error);
-        int16_t left_pwm  = Mission_ClampI16((int32_t)((float)MISSION_SLOW_SPEED - pid), 0, MISSION_MOTOR_PWM_MAX);
-        int16_t right_pwm = Mission_ClampI16((int32_t)((float)MISSION_SLOW_SPEED + pid), 0, MISSION_MOTOR_PWM_MAX);
+        float gz_damp = (s_imu_online != 0U) ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ()) : 0.0f;
+        float pid = PID_Calc((float)Track_Error) - gz_damp;
+        int16_t diff = Mission_ClampI16((int32_t)pid, -320, 320);
+        int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_SLOW_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+        int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_SLOW_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         LeftMotor(left_pwm);
         RightMotor(right_pwm);
     }
@@ -708,7 +712,43 @@ void Mission_Step(void)
 
         case MISSION_T1_ALIGN_0:
         {
+            float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
+
             Track_ClearCrossFlag();
+
+            /* 航向进入 ±18° 内且中路 S2 连续压黑 3 ms：已正对 2 号线，立刻停转归零并无缝交接循迹 */
+            if (yaw_err <= MISSION_ALIGN0_EARLY_YAW_DEG)
+            {
+                if (track_tick != 0U)
+                {
+                    if (Track_ReadMiddleSensor() == 0U)
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+                }
+
+                if (s_line_hit_cnt >= MISSION_ALIGN0_CENTER_HITS)
+                {
+                    Motor_Stop();
+                    MPU6050_ResetYaw(0.0f);
+                    Track_ResetState();
+                    PID_Reset();
+                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    break;
+                }
+            }
+            else
+            {
+                s_line_hit_cnt = 0U;
+            }
+
             if (Motion_TurnToHeading(0.0f, now) != 0U)
             {
                 Track_ResetState();
