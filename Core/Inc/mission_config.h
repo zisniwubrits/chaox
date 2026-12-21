@@ -16,6 +16,7 @@ extern "C" {
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
+#define MISSION_MERGE_PIVOT_PWM            500     /* 交界处单侧前进直角转弯 PWM */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
 /* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
@@ -77,8 +78,8 @@ extern "C" {
 #define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
 #define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
-#define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路单侧 T 字口检测 */
-#define MISSION_ARC_FORCE_YAW_DEG          62.0f   /* R30 圆弧转角达到 ±62° 强制进入 90° 汇入主路 */
+#define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路多路压黑检测 */
+#define MISSION_ARC_FORCE_YAW_DEG          65.0f   /* R30 圆弧转角达到 ±65° 强制进入直角弯汇入主路 */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 10.0f  /* 汇入主路 0° 后到 2 号短横线最小门控距离 */

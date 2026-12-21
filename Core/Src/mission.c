@@ -97,7 +97,6 @@ static float           s_arc_start_yaw  = 0.0f;
 static uint8_t         s_pent_edge      = 0U;
 static uint8_t         s_pent_align_active = 0U;
 static uint32_t        s_pent_corner_tick  = 0U;
-static uint8_t         s_merge_aligned     = 0U;
 static uint8_t         s_ret_subphase      = 0U;
 static uint32_t        s_ret_sub_tick      = 0U;
 static uint8_t         s_line_hit_cnt   = 0U;
@@ -248,7 +247,6 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_state_tick        = now;
     s_pent_align_active = 0U;
     s_pent_corner_tick  = now;
-    s_merge_aligned     = 0U;
     s_ret_subphase      = 0U;
     s_ret_sub_tick      = now;
     s_line_hit_cnt      = 0U;
@@ -983,10 +981,7 @@ void Mission_Step(void)
             {
                 if (track_tick != 0U)
                 {
-                    uint8_t branch_hit = (s_d1 == 2U)
-                                         ? ((Track_IsLeftBranch() != 0U) ? 1U : 0U)
-                                         : ((Track_IsRightBranch() != 0U) ? 1U : 0U);
-                    if (branch_hit != 0U)
+                    if (Track_BlackCount() >= 3U)
                     {
                         if (s_bar_hit_cnt < 0xFFU)
                         {
@@ -1011,7 +1006,6 @@ void Mission_Step(void)
                 elapsed >= MISSION_CM_TO_MS(110.0f))
             {
                 Track_ClearCrossFlag();
-                s_target_yaw = (s_d1 == 2U) ? -90.0f : 90.0f;
                 Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
                 break;
             }
@@ -1023,71 +1017,37 @@ void Mission_Step(void)
 
         case MISSION_T1_MERGE_MAIN:
         {
+            float   yaw        = Mission_GetYawWrapped();
+            float   abs_yaw    = Mission_Fabs(yaw);
+            uint8_t left_arc   = 0U;
+            uint8_t over_angle = 0U;
+
             Track_ClearCrossFlag();
 
-            if (s_merge_aligned == 0U)
+            if (s_d1 == 2U)
             {
-#if (MISSION_ARC_MERGE_ALIGN_MS == 0U)
-                Motor_Stop();
-                s_merge_aligned = 1U;
-                s_line_hit_cnt  = 0U;
-                Motion_ResetTurn(now);
-#else
-                /* 子阶段 0：沿圆弧末端垂直方向（-90° 或 +90°）前移对齐转弯圆心 */
-                Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
-
-                if (elapsed >= MISSION_ARC_MERGE_ALIGN_MS)
-                {
-                    Motor_Stop();
-                    s_merge_aligned = 1U;
-                    s_line_hit_cnt  = 0U;
-                    Motion_ResetTurn(now);
-                }
-#endif
-            }
-            else if (s_merge_aligned == 1U)
-            {
-                /* 子阶段 1：低速原地转向 +12°(d1=2) / -12°(d1=3) 完整转够角度汇入主线（禁用中路见线提前截断） */
-                float merge_yaw = (s_d1 == 2U) ? MISSION_ARC_MERGE_TARGET_DEG : -MISSION_ARC_MERGE_TARGET_DEG;
-
-                if (Motion_TurnToHeadingCore(merge_yaw, MISSION_MERGE_TURN_PWM, now) != 0U)
-                {
-                    if (Track_BlackCount() >= 1U)
-                    {
-                        /* 已压到主线：保留真实 0° 陀螺仪基准，直接交接任务二循迹 */
-                        Track_ResetState();
-                        PID_Reset();
-                        Mission_EnterState(MISSION_T2_TO_MARK2, now);
-                    }
-                    else
-                    {
-                        /* 转完后仍全白未压到主线：转入子阶段 2 斜切捕获主线 */
-                        s_merge_aligned = 2U;
-                        s_ret_sub_tick  = now;
-                        s_line_hit_cnt  = 0U;
-                    }
-                }
+                /* 左向单侧前进直角弯：左轮停、右侧轮向前转 */
+                LeftMotor(0);
+                RightMotor(MISSION_MERGE_PIVOT_PWM);
+                left_arc   = (yaw >= -25.0f) ? 1U : 0U;
+                over_angle = (yaw >= 20.0f)  ? 1U : 0U;
             }
             else
             {
-                /* 子阶段 2：数学保底斜切抓主线（前 600 ms 向主线侧斜切，600~1200 ms 反向斜切） */
-                uint32_t seek_elapsed = (uint32_t)(now - s_ret_sub_tick);
-                float    seek_yaw;
+                /* 右向单侧前进直角弯：右轮停、左侧轮向前转 */
+                LeftMotor(MISSION_MERGE_PIVOT_PWM);
+                RightMotor(0);
+                left_arc   = (yaw <= 25.0f)  ? 1U : 0U;
+                over_angle = (yaw <= -20.0f) ? 1U : 0U;
+            }
 
-                if (seek_elapsed < 600U)
-                {
-                    seek_yaw = (s_d1 == 2U) ? -18.0f : 18.0f;
-                }
-                else
-                {
-                    seek_yaw = (s_d1 == 2U) ? 18.0f : -18.0f;
-                }
-
-                Motion_DriveHeading(seek_yaw, MISSION_SLOW_SPEED);
-
+            if (left_arc != 0U && elapsed >= 200U)
+            {
                 if (track_tick != 0U)
                 {
-                    if (Track_BlackCount() >= 1U)
+                    uint8_t on_main = (Track_ReadMiddleSensor() == 0U ||
+                                       (Track_BlackCount() >= 1U && abs_yaw <= 18.0f)) ? 1U : 0U;
+                    if (on_main != 0U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -1099,14 +1059,21 @@ void Mission_Step(void)
                         s_line_hit_cnt = 0U;
                     }
                 }
+            }
+            else
+            {
+                s_line_hit_cnt = 0U;
+            }
 
-                if (s_line_hit_cnt >= 2U || seek_elapsed >= 1200U)
+            if (s_line_hit_cnt >= 3U || over_angle != 0U || elapsed >= 2500U)
+            {
+                if (abs_yaw <= 20.0f)
                 {
-                    /* 保留陀螺仪真实 0° 基准，平滑交接主线循迹 */
-                    Track_ResetState();
-                    PID_Reset();
-                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    MPU6050_ResetYaw(0.0f);
                 }
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T2_TO_MARK2, now);
             }
             break;
         }
