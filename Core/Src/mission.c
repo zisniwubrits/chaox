@@ -347,21 +347,51 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 
 /* ======================== 4 个非阻塞运动原语 ======================== */
 
-/* 1. 实线循迹：基于 1 ms Track_Read() + PID_Calc(Track_Error) + 自适应陀螺仪 Z 轴阻尼 */
+/* 1. 实线循迹：基于 1 ms Track_Read() + 三段自适应循迹（直道阻尼 / 中弯增益 / 急弯边缘强纠偏） */
 static void Motion_FollowSolid(uint8_t track_updated)
 {
     if (track_updated != 0U)
     {
-        /* 仅直道微偏（|Track_Error| <= 4）施加陀螺仪阻尼抑摆；入弯（> 4）撤除阻尼不阻碍转向 */
-        float gz_damp = (s_imu_online != 0U && Track_Error >= -4 && Track_Error <= 4)
-                            ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ())
-                            : 0.0f;
-        float pid = PID_Calc((float)Track_Error) - gz_damp;
-        int16_t diff = Mission_ClampI16((int32_t)pid, -260, 260);
-        int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
-        int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
-        LeftMotor(left_pwm);
-        RightMotor(right_pwm);
+        int16_t abs_err = (Track_Error < 0) ? (int16_t)(-Track_Error) : (int16_t)Track_Error;
+
+        if (abs_err > 8)
+        {
+            /* 第 3 档：急弯边缘防丢线（仅 S0/S4 压线）-> 先更新 PID 历史，再启用轻度差速反转强纠偏 */
+            (void)PID_Calc((float)Track_Error);
+            if (Track_Error > 0)
+            {
+                LeftMotor_Back(420);
+                RightMotor(540);
+            }
+            else
+            {
+                LeftMotor(540);
+                RightMotor_Back(420);
+            }
+        }
+        else if (abs_err > 4)
+        {
+            /* 第 2 档：中弯贴线（4 < |Track_Error| <= 8）-> 关闭陀螺仪阻尼，适度加大增益与差速限幅 */
+            float pid = PID_Calc((float)Track_Error) * 1.35f;
+            int16_t diff = Mission_ClampI16((int32_t)pid, -300, 300);
+            int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+            int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+            LeftMotor(left_pwm);
+            RightMotor(right_pwm);
+        }
+        else
+        {
+            /* 第 1 档：直道微偏（|Track_Error| <= 4）-> 平滑 PID + 陀螺仪 Z 轴阻尼抑摆 */
+            float gz_damp = (s_imu_online != 0U)
+                                ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ())
+                                : 0.0f;
+            float pid = PID_Calc((float)Track_Error) - gz_damp;
+            int16_t diff = Mission_ClampI16((int32_t)pid, -260, 260);
+            int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+            int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
+            LeftMotor(left_pwm);
+            RightMotor(right_pwm);
+        }
     }
 }
 
@@ -532,12 +562,15 @@ static void Motion_FollowSolidWithFallback(float fallback_yaw, uint8_t track_upd
     }
 }
 
-/* 辅助：弯道专用实线循迹（丢线前 450 ms 内按 LastDirection 温和差速顺弯找线，超时切直行保底防原地绕圈） */
+/* 辅助：弯道专用实线循迹（真丢线时执行三阶段有界双向找线：顺向 350 ms -> 反向 600 ms -> 慢速直行，绝不无限打转） */
 static void Motion_FollowCurve(uint8_t track_updated)
 {
     if (Lost_Flag == 0U)
     {
-        s_curve_lost_tick = 0U;
+        if (Track_BlackCount() >= 1U)
+        {
+            s_curve_lost_tick = 0U;
+        }
         Motion_FollowSolid(track_updated);
         return;
     }
@@ -548,29 +581,39 @@ static void Motion_FollowCurve(uint8_t track_updated)
         s_curve_lost_tick = (now == 0U) ? 1U : now;
     }
 
-    if ((uint32_t)(now - s_curve_lost_tick) <= 450U)
+    uint32_t lost_elapsed = (uint32_t)(now - s_curve_lost_tick);
+
+    if (lost_elapsed <= 350U)
     {
-        if (LastDirection > 0)
+        /* 阶段 1（0 ~ 350 ms）：向 LastDirection 方向轻柔原地找线 */
+        if (LastDirection >= 0)
         {
-            /* 线在左（左弯丢线）-> 匹配 R30 弯道的温和差速顺弯找线 */
-            LeftMotor(300);
-            RightMotor(520);
-        }
-        else if (LastDirection < 0)
-        {
-            /* 线在右（右弯丢线）-> 匹配 R30 弯道的温和差速顺弯找线 */
-            LeftMotor(520);
-            RightMotor(300);
+            LeftMotor_Back(420);
+            RightMotor(470);
         }
         else
         {
-            LeftMotor(430);
-            RightMotor(430);
+            LeftMotor(470);
+            RightMotor_Back(420);
+        }
+    }
+    else if (lost_elapsed <= 950U)
+    {
+        /* 阶段 2（350 ~ 950 ms）：反向扫回，杜绝偏错一侧无限原地绕圈 */
+        if (LastDirection >= 0)
+        {
+            LeftMotor(470);
+            RightMotor_Back(420);
+        }
+        else
+        {
+            LeftMotor_Back(420);
+            RightMotor(470);
         }
     }
     else
     {
-        /* 连续丢线超过 450 ms（已偏离弧线）-> 自动切换直行保底向前寻线，杜绝原地绕圈 */
+        /* 阶段 3（> 950 ms）：双向扫完仍未见线，慢速直行向前寻线 */
         LeftMotor(430);
         RightMotor(430);
     }
