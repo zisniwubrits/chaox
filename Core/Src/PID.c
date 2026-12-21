@@ -1,11 +1,11 @@
 #include "PID.h"
 
 /* 线性平滑比例带 + 一阶低通滤波：
-   err = ±2 / ±4 / ±8 / ±12 对应比例输出 ±44 / ±88 / ±176 / ±260（限幅 ±260），
-   避免小误差直接打满饱和导致开关式猛摆；低通滤波平滑离散跳变并抑制 D 项尖峰。 */
-#define PID_OUT_LIMIT 260.0f
+   err = ±2 / ±4 / ±8 / ±12 对应比例输出 ±56 / ±112 / ±224 / ±336（限幅 ±380），
+   兼顾直道平滑与 R30 急弯转向响应；低通滤波平滑离散跳变并抑制 D 项尖峰。 */
+#define PID_OUT_LIMIT 380.0f
 
-float Kp = 22.0f;
+float Kp = 28.0f;
 float Ki = 0.0f;
 float Kd = 8.0f;
 
@@ -22,7 +22,7 @@ void PID_Reset(void)
 
 float PID_Calc(float error)
 {
-    filtered_err = 0.65f * filtered_err + 0.35f * error;
+    filtered_err = 0.50f * filtered_err + 0.50f * error;
 
     integral += filtered_err;
 

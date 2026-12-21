@@ -345,14 +345,17 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 
 /* ======================== 4 个非阻塞运动原语 ======================== */
 
-/* 1. 实线循迹：基于 1 ms Track_Read() + PID_Calc(Track_Error) + 陀螺仪 Z 轴角速度阻尼 */
+/* 1. 实线循迹：基于 1 ms Track_Read() + PID_Calc(Track_Error) + 自适应陀螺仪 Z 轴阻尼 */
 static void Motion_FollowSolid(uint8_t track_updated)
 {
     if (track_updated != 0U)
     {
-        float gz_damp = (s_imu_online != 0U) ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ()) : 0.0f;
+        /* 仅直道微偏（|Track_Error| <= 4）施加陀螺仪阻尼抑摆；入弯（> 4）撤除阻尼不阻碍转向 */
+        float gz_damp = (s_imu_online != 0U && Track_Error >= -4 && Track_Error <= 4)
+                            ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ())
+                            : 0.0f;
         float pid = PID_Calc((float)Track_Error) - gz_damp;
-        int16_t diff = Mission_ClampI16((int32_t)pid, -320, 320);
+        int16_t diff = Mission_ClampI16((int32_t)pid, -430, 430);
         int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         LeftMotor(left_pwm);
@@ -524,6 +527,32 @@ static void Motion_FollowSolidWithFallback(float fallback_yaw, uint8_t track_upd
     else
     {
         Motion_FollowSolid(track_updated);
+    }
+}
+
+/* 辅助：弯道专用实线循迹（丢线时严禁按直道航向拉直，改为沿 LastDirection 顺弯找线） */
+static void Motion_FollowCurve(uint8_t track_updated)
+{
+    if (Lost_Flag == 0U)
+    {
+        Motion_FollowSolid(track_updated);
+    }
+    else if (LastDirection > 0)
+    {
+        /* 线在左（左弯丢线）-> 左停右转顺弯找线 */
+        LeftMotor(0);
+        RightMotor(520);
+    }
+    else if (LastDirection < 0)
+    {
+        /* 线在右（右弯丢线）-> 左转右停顺弯找线 */
+        LeftMotor(520);
+        RightMotor(0);
+    }
+    else
+    {
+        LeftMotor(MISSION_SLOW_SPEED);
+        RightMotor(MISSION_SLOW_SPEED);
     }
 }
 
@@ -855,7 +884,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowCurve(track_updated);
             break;
 #else
             float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
@@ -885,7 +914,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowCurve(track_updated);
             break;
 #endif
         }
@@ -1256,7 +1285,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(Mission_GetYawWrapped(), track_updated);
+            Motion_FollowCurve(track_updated);
             break;
         }
 
@@ -1329,7 +1358,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(Mission_GetYawWrapped(), track_updated);
+            Motion_FollowCurve(track_updated);
             break;
         }
 
@@ -1391,7 +1420,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(180.0f, track_updated);
+            Motion_FollowCurve(track_updated);
             break;
         }
 
