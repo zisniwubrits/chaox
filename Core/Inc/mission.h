@@ -21,9 +21,11 @@ typedef enum
     MISSION_T1_CROSS_GAP,         /* 定航向直行穿越 45 cm 空白区（见线提前退出） */
     MISSION_T1_GAP_REJOIN_ADVANCE,/* 空白区见线后沿 ±45° 前移对齐，再回正 0° */
     MISSION_T1_ALIGN_0,           /* 接上 2/3 水平线后回正 0° */
+    MISSION_T1_ARC_TO_MAIN,       /* 沿 2/3 号 40 cm 水平段 + R30 圆弧驶向主路 T 字口 */
+    MISSION_T1_MERGE_MAIN,        /* 在主路 T 字口短对齐并原地转回 0° 汇入主路 */
 
     /* 任务 2：2 号识别 d2∈{4,5} + 正五边形绕圈 + 回主路 */
-    MISSION_T2_TO_MARK2,          /* 沿 2/3 水平段 + R30 圆弧汇回主路至 2 号短横线 */
+    MISSION_T2_TO_MARK2,          /* 汇入主路 0° 后实线循迹至 2 号短横线 */
     MISSION_T2_RECOG_D2,          /* 2 号短横线停车识别 d2 */
     MISSION_T2_TO_CROSS,          /* 2 号短横线实线循迹至主路十字路口 */
     MISSION_T2_CROSS_ALIGN,       /* 十字路口直行前移对齐旋转轴心 */

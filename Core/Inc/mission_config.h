@@ -56,7 +56,7 @@ extern "C" {
 #define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉测试模式（跳过 USART3，短停后直接使用预设数字） */
 #define MISSION_NO_VISION_PAUSE_MS         1000U   /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
 #define MISSION_STOP_AFTER_TASK1           0U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
-#define MISSION_STOP_AFTER_TASK2           1U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
+#define MISSION_STOP_AFTER_TASK2           0U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
 #define MISSION_START_AT_TASK2             0U      /* 0U = 从任务一连续跑；1U = 直接放 2 号短横线前单测任务二 */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
@@ -76,8 +76,11 @@ extern "C" {
 #define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
 #define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
-#define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 65.0f  /* 2/3 水平段 + R30 汇回主路到 2 号短横线门控 */
-#define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 150.0f /* 汇回主路找 2 号短横线最大保护距离 */
+#define MISSION_ARC_MERGE_YAW_DEG          75.0f   /* R30 圆弧转角达到 ±75° 后开启主路 T 字口检测 */
+#define MISSION_ARC_FORCE_YAW_DEG          88.0f   /* R30 圆弧转角达到 ±88° 强制进入 90° 汇入主路 */
+#define MISSION_ARC_MERGE_ALIGN_MS         180U    /* 圆弧 T 口检测到后短前移对齐圆心时长（ms） */
+#define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 10.0f  /* 汇入主路 0° 后到 2 号短横线最小门控距离 */
+#define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 60.0f  /* 汇入主路 0° 后找 2 号短横线最大保护距离 */
 
 /* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
 #define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
