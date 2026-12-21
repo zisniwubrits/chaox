@@ -1017,35 +1017,17 @@ void Mission_Step(void)
 
         case MISSION_T1_MERGE_MAIN:
         {
-            float   yaw        = Mission_GetYawWrapped();
-            float   abs_yaw    = Mission_Fabs(yaw);
-            uint8_t left_arc   = 0U;
-            uint8_t over_angle = 0U;
+            float   yaw       = Mission_GetYawWrapped();
+            float   abs_yaw   = Mission_Fabs(yaw);
+            uint8_t black_cnt = Track_BlackCount();
 
             Track_ClearCrossFlag();
 
-            if (s_d1 == 2U)
-            {
-                /* 左向单侧前进直角弯：左轮停、右侧轮向前转 */
-                LeftMotor(0);
-                RightMotor(MISSION_MERGE_PIVOT_PWM);
-                left_arc   = (yaw >= -30.0f) ? 1U : 0U;
-                over_angle = (yaw >= 25.0f)  ? 1U : 0U;
-            }
-            else
-            {
-                /* 右向单侧前进直角弯：右轮停、左侧轮向前转 */
-                LeftMotor(MISSION_MERGE_PIVOT_PWM);
-                RightMotor(0);
-                left_arc   = (yaw <= 30.0f)  ? 1U : 0U;
-                over_angle = (yaw <= -25.0f) ? 1U : 0U;
-            }
-
-            if (left_arc != 0U && elapsed >= 200U)
+            if (elapsed >= 250U && abs_yaw <= 12.0f)
             {
                 if (track_tick != 0U)
                 {
-                    if (Track_BlackCount() >= 1U)
+                    if (black_cnt >= 1U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -1063,15 +1045,64 @@ void Mission_Step(void)
                 s_line_hit_cnt = 0U;
             }
 
-            if (s_line_hit_cnt >= 2U || over_angle != 0U || elapsed >= 2500U)
+            if (s_line_hit_cnt >= 3U || elapsed >= 2500U)
             {
-                if (abs_yaw <= 20.0f)
-                {
-                    MPU6050_ResetYaw(0.0f);
-                }
+                Motor_Stop();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                break;
+            }
+
+            if (abs_yaw > 12.0f)
+            {
+                if (black_cnt >= 1U)
+                {
+                    /* 车头已压在主直线上：柔和低速原地回正，稳住车头、把车尾摆回 0° */
+                    if (yaw < 0.0f)
+                    {
+                        LeftMotor_Back(410);
+                        RightMotor(430);
+                    }
+                    else
+                    {
+                        LeftMotor(430);
+                        RightMotor_Back(410);
+                    }
+                }
+                else
+                {
+                    /* 车头尚未压到主线：单侧前进绕弯把车头送向主直线 */
+                    if (yaw < 0.0f)
+                    {
+                        LeftMotor(0);
+                        RightMotor(470);
+                    }
+                    else
+                    {
+                        LeftMotor(470);
+                        RightMotor(0);
+                    }
+                }
+            }
+            else if (black_cnt == 0U)
+            {
+                /* 车身已正但车头轻微偏离主线：按 LastDirection 轻度单侧找回 */
+                if (LastDirection >= 0)
+                {
+                    LeftMotor(0);
+                    RightMotor(445);
+                }
+                else
+                {
+                    LeftMotor(445);
+                    RightMotor(0);
+                }
+            }
+            else
+            {
+                /* 车身已正且车头压线：停轮稳住等待 3 ms 确认发车 */
+                Motor_Stop();
             }
             break;
         }
