@@ -95,6 +95,8 @@ static uint32_t        s_recog_retry_tick = 0U;
 static float           s_target_yaw     = 0.0f;
 static float           s_arc_start_yaw  = 0.0f;
 static uint8_t         s_pent_edge      = 0U;
+static uint8_t         s_pent_align_active = 0U;
+static uint32_t        s_pent_corner_tick  = 0U;
 static uint8_t         s_line_hit_cnt   = 0U;
 static uint8_t         s_bar_hit_cnt    = 0U;
 static uint16_t        s_gap_white_cnt  = 0U;
@@ -200,11 +202,13 @@ static void Motion_ResetTurn(uint32_t now)
 /* 统一状态切换入口 */
 static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
 {
-    s_state         = next_state;
-    s_state_tick    = now;
-    s_line_hit_cnt  = 0U;
-    s_bar_hit_cnt   = 0U;
-    s_gap_white_cnt = 0U;
+    s_state             = next_state;
+    s_state_tick        = now;
+    s_pent_align_active = 0U;
+    s_pent_corner_tick  = now;
+    s_line_hit_cnt      = 0U;
+    s_bar_hit_cnt       = 0U;
+    s_gap_white_cnt     = 0U;
     Motion_ResetTurn(now);
 }
 
@@ -424,6 +428,42 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     return 0U;
 }
 
+/* 辅助：原地转向并在接近目标航向时启用中路见线提前交接，避免把车推离黑线 */
+static uint8_t Mission_TurnToHeadingWithLineCatch(float target_yaw, uint8_t track_tick, uint32_t now)
+{
+    float yaw_err = Mission_Fabs(MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped()));
+
+    if (yaw_err <= MISSION_ALIGN0_EARLY_YAW_DEG)
+    {
+        if (track_tick != 0U)
+        {
+            if (Track_ReadMiddleSensor() == 0U)
+            {
+                if (s_line_hit_cnt < 0xFFU)
+                {
+                    s_line_hit_cnt++;
+                }
+            }
+            else
+            {
+                s_line_hit_cnt = 0U;
+            }
+        }
+
+        if (s_line_hit_cnt >= MISSION_ALIGN0_CENTER_HITS)
+        {
+            Motor_Stop();
+            return 1U;
+        }
+    }
+    else
+    {
+        s_line_hit_cnt = 0U;
+    }
+
+    return Motion_TurnToHeading(target_yaw, now);
+}
+
 /* 辅助：实线循迹 + 丢线时按给定航向 IMU 保底（不退车） */
 static void Motion_FollowSolidWithFallback(float fallback_yaw, uint8_t track_updated)
 {
@@ -530,7 +570,11 @@ void Mission_Step(void)
                 MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
                 PID_Reset();
+#if (MISSION_START_AT_TASK2 != 0U)
+                Mission_EnterState(MISSION_T2_TO_MARK2, now);
+#else
                 Mission_EnterState(MISSION_T1_TO_MARK1, now);
+#endif
             }
             break;
         }
@@ -757,8 +801,13 @@ void Mission_Step(void)
 #else
             float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
             uint8_t mark2_hit = 0U;
+#if (MISSION_START_AT_TASK2 != 0U)
+            uint32_t mark2_min_ms = MISSION_CM_TO_MS(5.0f);
+#else
+            uint32_t mark2_min_ms = MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MIN_CM);
+#endif
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MIN_CM) ||
+            if (elapsed < mark2_min_ms ||
                 yaw_err > MISSION_MARK2_YAW_GATE_DEG)
             {
                 Track_ClearCrossFlag();
@@ -796,12 +845,19 @@ void Mission_Step(void)
 
         case MISSION_T2_TO_CROSS:
         {
+            uint8_t cross_hit = 0U;
+
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM * 0.55f))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                cross_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (cross_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM + 20.0f))
             {
                 Track_ClearCrossFlag();
@@ -830,7 +886,7 @@ void Mission_Step(void)
         case MISSION_T2_TURN_BRANCH:
         {
             Track_ClearCrossFlag();
-            if (Motion_TurnToHeading(s_target_yaw, now) != 0U)
+            if (Mission_TurnToHeadingWithLineCatch(s_target_yaw, track_tick, now) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -841,12 +897,19 @@ void Mission_Step(void)
 
         case MISSION_T2_BRANCH_OUT:
         {
+            uint8_t vertex_hit = 0U;
+
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM * 0.60f))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                vertex_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (vertex_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM))
             {
                 Motor_Stop();
@@ -866,7 +929,7 @@ void Mission_Step(void)
             float edge_yaw = pent_table[s_pent_edge];
 
             Track_ClearCrossFlag();
-            if (Motion_TurnToHeading(edge_yaw, now) != 0U)
+            if (Mission_TurnToHeadingWithLineCatch(edge_yaw, track_tick, now) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -880,30 +943,92 @@ void Mission_Step(void)
             const float *pent_table = (s_d2 == 4U) ? kPentYawCCW : kPentYawCW;
             float edge_yaw = pent_table[s_pent_edge];
 
-            Track_ClearCrossFlag();
-            Motion_FollowSolidWithFallback(edge_yaw, track_updated);
-
-            if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM))
+            if (s_pent_align_active != 0U)
             {
-                Motor_Stop();
-                s_pent_edge++;
-                if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
+                Track_ClearCrossFlag();
+                Motion_DriveHeading(edge_yaw, MISSION_SLOW_SPEED);
+
+                if ((uint32_t)(now - s_pent_corner_tick) >= MISSION_PENT_CORNER_ALIGN_MS)
                 {
-                    Mission_EnterState(MISSION_T2_PENT_TURN, now);
+                    Motor_Stop();
+                    s_pent_align_active = 0U;
+                    s_pent_edge++;
+                    if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
+                    {
+                        Mission_EnterState(MISSION_T2_PENT_TURN, now);
+                    }
+                    else
+                    {
+                        s_target_yaw = (s_d2 == 4U) ? -90.0f : 90.0f;
+                        Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
+                    }
+                }
+                break;
+            }
+
+            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM * 0.55f))
+            {
+                Track_ClearCrossFlag();
+                s_bar_hit_cnt   = 0U;
+                s_gap_white_cnt = 0U;
+            }
+            else
+            {
+                uint8_t corner_hit = 0U;
+
+                if (track_tick != 0U)
+                {
+                    if (Track_IsAllWhite() != 0U)
+                    {
+                        if (s_gap_white_cnt < 0xFFFFU)
+                        {
+                            s_gap_white_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_gap_white_cnt = 0U;
+                    }
+                }
+
+                if (s_pent_edge < (MISSION_PENT_EDGE_COUNT - 1U))
+                {
+                    Track_ClearCrossFlag();
+                    if (s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
+                        elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f))
+                    {
+                        corner_hit = 1U;
+                    }
                 }
                 else
                 {
-                    s_target_yaw = (s_d2 == 4U) ? -90.0f : 90.0f;
-                    Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
+                    uint8_t t_hit = Mission_CheckCrossBar(track_tick);
+                    if (t_hit != 0U ||
+                        s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
+                        elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f))
+                    {
+                        corner_hit = 1U;
+                    }
+                }
+
+                if (corner_hit != 0U)
+                {
+                    Track_ClearCrossFlag();
+                    s_pent_align_active = 1U;
+                    s_pent_corner_tick  = now;
+                    Motion_DriveHeading(edge_yaw, MISSION_SLOW_SPEED);
+                    break;
                 }
             }
+
+            Motion_FollowSolidWithFallback(edge_yaw, track_updated);
             break;
         }
 
         case MISSION_T2_TURN_BACK_BRANCH:
         {
             Track_ClearCrossFlag();
-            if (Motion_TurnToHeading(s_target_yaw, now) != 0U)
+            if (Mission_TurnToHeadingWithLineCatch(s_target_yaw, track_tick, now) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -914,12 +1039,19 @@ void Mission_Step(void)
 
         case MISSION_T2_BRANCH_BACK:
         {
+            uint8_t cross_hit = 0U;
+
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM * 0.60f))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt = 0U;
+            }
+            else
+            {
+                cross_hit = Mission_CheckCrossBar(track_tick);
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (cross_hit != 0U ||
                 elapsed >= MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 12.0f))
             {
                 Track_ClearCrossFlag();
@@ -948,8 +1080,9 @@ void Mission_Step(void)
         case MISSION_T2_TURN_MAIN:
         {
             Track_ClearCrossFlag();
-            if (Motion_TurnToHeading(0.0f, now) != 0U)
+            if (Mission_TurnToHeadingWithLineCatch(0.0f, track_tick, now) != 0U)
             {
+                MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T3_TO_MARK3, now);
@@ -960,6 +1093,20 @@ void Mission_Step(void)
         /* -------------------- 任务 3 & 4：3 号识别 + 圆环选点 + 虚线穿 O -------------------- */
         case MISSION_T3_TO_MARK3:
         {
+#if (MISSION_STOP_AFTER_TASK2 != 0U)
+            Track_ClearCrossFlag();
+            if (elapsed >= MISSION_CM_TO_MS(25.0f))
+            {
+                Motor_Stop();
+                s_led_tick = now;
+                Mission_LedSet(1U);
+                Mission_EnterState(MISSION_FINISH, now);
+                break;
+            }
+
+            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            break;
+#else
             uint8_t mark3_hit = 0U;
 
             if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM * 0.65f))
@@ -982,6 +1129,7 @@ void Mission_Step(void)
 
             Motion_FollowSolidWithFallback(0.0f, track_updated);
             break;
+#endif
         }
 
         case MISSION_T3_RECOG_D3:

@@ -55,7 +55,9 @@ extern "C" {
 /* ======================== 3. 视觉识别参数 ======================== */
 #define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉测试模式（跳过 USART3，短停后直接使用预设数字） */
 #define MISSION_NO_VISION_PAUSE_MS         1000U   /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
-#define MISSION_STOP_AFTER_TASK1           1U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
+#define MISSION_STOP_AFTER_TASK1           0U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
+#define MISSION_STOP_AFTER_TASK2           1U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
+#define MISSION_START_AT_TASK2             0U      /* 0U = 从任务一连续跑；1U = 直接放 2 号短横线前单测任务二 */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
@@ -79,10 +81,12 @@ extern "C" {
 
 /* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
 #define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
-#define MISSION_PIVOT_ALIGN_MS             220U    /* 路口停车后轴心对齐前移时间（ms） */
+#define MISSION_PIVOT_ALIGN_MS             280U    /* 路口停车后轴心对齐前移时间（ms，与实测靠后圆心对齐一致） */
 #define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
 #define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */
 #define MISSION_PENT_EDGE_COUNT            5U      /* 正五边形边数 */
+#define MISSION_PENT_WHITE_CONFIRM_MS      25U     /* 正五边形 72° 拐角冲出直线边后连续全白确认时长（ms） */
+#define MISSION_PENT_CORNER_ALIGN_MS       180U    /* 正五边形拐角检测到后短前移对齐靠后圆心时长（ms） */
 
 /* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R50 圆环弧 -> 100 cm 虚线斜线穿 O */
 #define MISSION_DIST_CROSS_TO_MARK3_CM     70.0f   /* 主路十字路口到 3 号短横线距离 */
