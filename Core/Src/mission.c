@@ -976,7 +976,24 @@ void Mission_Step(void)
 
             if (merge_ready != 0U)
             {
-                t_hit = Mission_CheckCrossBar(track_tick);
+                if (track_tick != 0U)
+                {
+                    uint8_t branch_hit = (s_d1 == 2U)
+                                         ? ((Track_IsLeftBranch() != 0U || Track_BlackCount() >= 3U) ? 1U : 0U)
+                                         : ((Track_IsRightBranch() != 0U || Track_BlackCount() >= 3U) ? 1U : 0U);
+                    if (branch_hit != 0U)
+                    {
+                        if (s_bar_hit_cnt < 0xFFU)
+                        {
+                            s_bar_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_bar_hit_cnt = 0U;
+                    }
+                }
+                t_hit = (s_bar_hit_cnt >= 2U) ? 1U : 0U;
             }
             else
             {

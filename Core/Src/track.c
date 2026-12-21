@@ -91,6 +91,20 @@ uint8_t Track_BlackCount(void)
 }
 
 
+/* 瞬时判断（不走滤波）：左侧三路 S0、S1、S2 同时压黑返回 1，否则 0（与 Track_BlackCount 同极性） */
+uint8_t Track_IsLeftBranch(void)
+{
+    return (Track_ReadRaw(0) == 0U && Track_ReadRaw(1) == 0U && Track_ReadRaw(2) == 0U) ? 1U : 0U;
+}
+
+
+/* 瞬时判断（不走滤波）：右侧三路 S2、S3、S4 同时压黑返回 1，否则 0（与 Track_BlackCount 同极性） */
+uint8_t Track_IsRightBranch(void)
+{
+    return (Track_ReadRaw(2) == 0U && Track_ReadRaw(3) == 0U && Track_ReadRaw(4) == 0U) ? 1U : 0U;
+}
+
+
 /* 瞬时路口判据（不走滤波）：五路中黑的路数 ≥ TRACK_CROSS_MIN 返回 1，否则 0。
    用于起步免疫：压在横带/十字/单侧 T 上上电时先不武装路口判定。约定沿用 Track_ReadRaw（0 = 检测到黑）。 */
 uint8_t Track_IsJunctionPattern(void)
