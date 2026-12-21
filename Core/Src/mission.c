@@ -450,8 +450,8 @@ static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
 }
 
-/* 4. IMU 闭环原地转向：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停 */
-static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
+/* 4. IMU 闭环原地转向核心：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停（支持指定最大 PWM） */
+static uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now)
 {
     uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
 
@@ -509,7 +509,7 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     /* 连续平滑驱动 + 起转软斜坡 */
     int16_t pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
                                    MISSION_TURN_MIN_PWM,
-                                   MISSION_TURN_MAX_PWM);
+                                   max_pwm);
 
     if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
     {
@@ -531,6 +531,11 @@ static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
     }
 
     return 0U;
+}
+
+static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
+{
+    return Motion_TurnToHeadingCore(target_yaw, MISSION_TURN_MAX_PWM, now);
 }
 
 /* 辅助：原地转向并在接近目标航向时启用中路见线提前交接，避免把车推离黑线 */
@@ -1042,13 +1047,14 @@ void Mission_Step(void)
             }
             else if (s_merge_aligned == 1U)
             {
-                /* 子阶段 1：顺滑原地转回 0° 汇入主水平线（带中路见线提前交接） */
-                if (Mission_TurnToHeadingWithLineCatch(0.0f, track_tick, now) != 0U)
+                /* 子阶段 1：低速原地转向 +12°(d1=2) / -12°(d1=3) 完整转够角度汇入主线（禁用中路见线提前截断） */
+                float merge_yaw = (s_d1 == 2U) ? MISSION_ARC_MERGE_TARGET_DEG : -MISSION_ARC_MERGE_TARGET_DEG;
+
+                if (Motion_TurnToHeadingCore(merge_yaw, MISSION_MERGE_TURN_PWM, now) != 0U)
                 {
                     if (Track_BlackCount() >= 1U)
                     {
-                        /* 已压到主线：归零航向并直接交接任务二循迹 */
-                        MPU6050_ResetYaw(0.0f);
+                        /* 已压到主线：保留真实 0° 陀螺仪基准，直接交接任务二循迹 */
                         Track_ResetState();
                         PID_Reset();
                         Mission_EnterState(MISSION_T2_TO_MARK2, now);
