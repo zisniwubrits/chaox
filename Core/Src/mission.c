@@ -1029,25 +1029,23 @@ void Mission_Step(void)
                 /* 左向单侧前进直角弯：左轮停、右侧轮向前转 */
                 LeftMotor(0);
                 RightMotor(MISSION_MERGE_PIVOT_PWM);
-                left_arc   = (yaw >= -25.0f) ? 1U : 0U;
-                over_angle = (yaw >= 20.0f)  ? 1U : 0U;
+                left_arc   = (yaw >= -30.0f) ? 1U : 0U;
+                over_angle = (yaw >= 25.0f)  ? 1U : 0U;
             }
             else
             {
                 /* 右向单侧前进直角弯：右轮停、左侧轮向前转 */
                 LeftMotor(MISSION_MERGE_PIVOT_PWM);
                 RightMotor(0);
-                left_arc   = (yaw <= 25.0f)  ? 1U : 0U;
-                over_angle = (yaw <= -20.0f) ? 1U : 0U;
+                left_arc   = (yaw <= 30.0f)  ? 1U : 0U;
+                over_angle = (yaw <= -25.0f) ? 1U : 0U;
             }
 
             if (left_arc != 0U && elapsed >= 200U)
             {
                 if (track_tick != 0U)
                 {
-                    uint8_t on_main = (Track_ReadMiddleSensor() == 0U ||
-                                       (Track_BlackCount() >= 1U && abs_yaw <= 18.0f)) ? 1U : 0U;
-                    if (on_main != 0U)
+                    if (Track_BlackCount() >= 1U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -1065,7 +1063,7 @@ void Mission_Step(void)
                 s_line_hit_cnt = 0U;
             }
 
-            if (s_line_hit_cnt >= 3U || over_angle != 0U || elapsed >= 2500U)
+            if (s_line_hit_cnt >= 2U || over_angle != 0U || elapsed >= 2500U)
             {
                 if (abs_yaw <= 20.0f)
                 {
@@ -1128,7 +1126,7 @@ void Mission_Step(void)
         {
             uint8_t cross_hit = 0U;
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM * 0.55f))
+            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM * 0.30f))
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
