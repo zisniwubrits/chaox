@@ -100,6 +100,7 @@ static uint32_t        s_pent_corner_tick  = 0U;
 static uint8_t         s_line_hit_cnt   = 0U;
 static uint8_t         s_bar_hit_cnt    = 0U;
 static uint16_t        s_gap_white_cnt  = 0U;
+static uint32_t        s_curve_lost_tick = 0U;
 
 /* 原地闭环转向内部状态 */
 static uint32_t        s_turn_start_tick  = 0U;
@@ -247,6 +248,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_line_hit_cnt      = 0U;
     s_bar_hit_cnt       = 0U;
     s_gap_white_cnt     = 0U;
+    s_curve_lost_tick   = 0U;
     Motion_ResetTurn(now);
 
 #if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
@@ -355,7 +357,7 @@ static void Motion_FollowSolid(uint8_t track_updated)
                             ? (MISSION_TRACK_GYRO_KD * Mission_GetGyroZ())
                             : 0.0f;
         float pid = PID_Calc((float)Track_Error) - gz_damp;
-        int16_t diff = Mission_ClampI16((int32_t)pid, -430, 430);
+        int16_t diff = Mission_ClampI16((int32_t)pid, -260, 260);
         int16_t left_pwm  = Mission_ClampI16((int32_t)MISSION_BASE_SPEED - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         int16_t right_pwm = Mission_ClampI16((int32_t)MISSION_BASE_SPEED + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
         LeftMotor(left_pwm);
@@ -530,29 +532,47 @@ static void Motion_FollowSolidWithFallback(float fallback_yaw, uint8_t track_upd
     }
 }
 
-/* 辅助：弯道专用实线循迹（丢线时严禁按直道航向拉直，改为沿 LastDirection 顺弯找线） */
+/* 辅助：弯道专用实线循迹（丢线前 450 ms 内按 LastDirection 温和差速顺弯找线，超时切直行保底防原地绕圈） */
 static void Motion_FollowCurve(uint8_t track_updated)
 {
     if (Lost_Flag == 0U)
     {
+        s_curve_lost_tick = 0U;
         Motion_FollowSolid(track_updated);
+        return;
     }
-    else if (LastDirection > 0)
+
+    uint32_t now = HAL_GetTick();
+    if (s_curve_lost_tick == 0U)
     {
-        /* 线在左（左弯丢线）-> 左停右转顺弯找线 */
-        LeftMotor(0);
-        RightMotor(520);
+        s_curve_lost_tick = (now == 0U) ? 1U : now;
     }
-    else if (LastDirection < 0)
+
+    if ((uint32_t)(now - s_curve_lost_tick) <= 450U)
     {
-        /* 线在右（右弯丢线）-> 左转右停顺弯找线 */
-        LeftMotor(520);
-        RightMotor(0);
+        if (LastDirection > 0)
+        {
+            /* 线在左（左弯丢线）-> 匹配 R30 弯道的温和差速顺弯找线 */
+            LeftMotor(300);
+            RightMotor(520);
+        }
+        else if (LastDirection < 0)
+        {
+            /* 线在右（右弯丢线）-> 匹配 R30 弯道的温和差速顺弯找线 */
+            LeftMotor(520);
+            RightMotor(300);
+        }
+        else
+        {
+            LeftMotor(430);
+            RightMotor(430);
+        }
     }
     else
     {
-        LeftMotor(MISSION_SLOW_SPEED);
-        RightMotor(MISSION_SLOW_SPEED);
+        /* 连续丢线超过 450 ms（已偏离弧线）-> 自动切换直行保底向前寻线，杜绝原地绕圈 */
+        LeftMotor(430);
+        RightMotor(430);
     }
 }
 
