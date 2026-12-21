@@ -76,9 +76,9 @@ extern "C" {
 #define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
 #define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
-#define MISSION_ARC_MERGE_YAW_DEG          70.0f   /* R30 圆弧转角达到 ±70° 后开启主路单侧 T 字口检测 */
-#define MISSION_ARC_FORCE_YAW_DEG          80.0f   /* R30 圆弧转角达到 ±80° 强制进入 90° 汇入主路 */
-#define MISSION_ARC_MERGE_ALIGN_MS         280U    /* 圆弧 T 口检测到后前移对齐靠后转弯圆心时长（ms） */
+#define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路单侧 T 字口检测 */
+#define MISSION_ARC_FORCE_YAW_DEG          62.0f   /* R30 圆弧转角达到 ±62° 强制进入 90° 汇入主路 */
+#define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 10.0f  /* 汇入主路 0° 后到 2 号短横线最小门控距离 */
 #define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 60.0f  /* 汇入主路 0° 后找 2 号短横线最大保护距离 */
 

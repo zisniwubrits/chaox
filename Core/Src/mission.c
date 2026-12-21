@@ -1022,6 +1022,12 @@ void Mission_Step(void)
 
             if (s_merge_aligned == 0U)
             {
+#if (MISSION_ARC_MERGE_ALIGN_MS == 0U)
+                Motor_Stop();
+                s_merge_aligned = 1U;
+                s_line_hit_cnt  = 0U;
+                Motion_ResetTurn(now);
+#else
                 /* 子阶段 0：沿圆弧末端垂直方向（-90° 或 +90°）前移对齐转弯圆心 */
                 Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
 
@@ -1032,6 +1038,7 @@ void Mission_Step(void)
                     s_line_hit_cnt  = 0U;
                     Motion_ResetTurn(now);
                 }
+#endif
             }
             else if (s_merge_aligned == 1U)
             {
@@ -1650,8 +1657,15 @@ void Mission_Step(void)
             }
             else if (s_ret_subphase == 1U)
             {
-                /* 子阶段 1：T 字口短前移 180 ms 对齐转弯圆心 */
+                /* 子阶段 1：T 字口短前移对齐转弯圆心 */
                 Track_ClearCrossFlag();
+#if (MISSION_ARC_MERGE_ALIGN_MS == 0U)
+                Motor_Stop();
+                s_ret_subphase = 2U;
+                s_ret_sub_tick = now;
+                s_line_hit_cnt = 0U;
+                Motion_ResetTurn(now);
+#else
                 Motion_DriveHeading(180.0f, MISSION_SLOW_SPEED);
 
                 if ((uint32_t)(now - s_ret_sub_tick) >= MISSION_ARC_MERGE_ALIGN_MS)
@@ -1662,6 +1676,7 @@ void Mission_Step(void)
                     s_line_hit_cnt = 0U;
                     Motion_ResetTurn(now);
                 }
+#endif
             }
             else if (s_ret_subphase == 2U)
             {
