@@ -22,8 +22,9 @@ uint8_t Lost_Flag = 0;
 
 static const int8_t Track_Weight[TRACK_NUM] = {2, 1, 0, -1, -2};
 
-/* 每路一份历史，0xFF 表示"一直是白"，逐步移位用来消抖 */
-static uint8_t Track_History[TRACK_NUM] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+/* 每路一份 5 位历史与滞回稳定输出（1=白底，0=黑线），防止压边抖动导致丢帧死锁 */
+static uint8_t Track_History[TRACK_NUM] = {0x1F, 0x1F, 0x1F, 0x1F, 0x1F};
+static uint8_t Track_Stable[TRACK_NUM]  = {1, 1, 1, 1, 1};
 
 int8_t LastDirection = 0;   /* +1 线在左（左弯）, -1 线在右（右弯） */
 int8_t MiddleSensor = 1;    /* 1 中间见到白底, 0 中间压在黑线上 */
@@ -121,21 +122,27 @@ uint8_t Track_IsAllWhite(void)
 }
 
 
-/* 移位滤波：0 稳定低, 1 稳定高, 2 还没稳定 */
-static uint8_t Track_Filter(uint8_t level, uint8_t *history)
+/* 5 位多数表决滞回滤波：返回 0 稳定黑线，1 稳定白底（不丢帧，防止静止压边抖动卡死） */
+static uint8_t Track_Filter(uint8_t level, uint8_t *history, uint8_t *stable)
 {
-    *history <<= 1;
+    uint8_t h = (uint8_t)(((*history << 1) | (level ? 1U : 0U)) & 0x1FU);
+    uint8_t ones = 0U;
+    uint8_t tmp = h;
 
-    if(level)
-        *history |= 1;
+    *history = h;
 
-    if(*history == 0x00)
-        return 0;
+    while(tmp != 0U)
+    {
+        ones = (uint8_t)(ones + (tmp & 1U));
+        tmp >>= 1;
+    }
 
-    if(*history == 0xFF)
-        return 1;
+    if(ones >= 4U)
+        *stable = 1U;
+    else if(ones <= 1U)
+        *stable = 0U;
 
-    return 2;
+    return *stable;
 }
 
 
@@ -149,14 +156,7 @@ uint8_t Track_Read(void)
 
     for(i = 0; i < TRACK_NUM; i++)
     {
-        f[i] = Track_Filter(Track_ReadRaw(i), &Track_History[i]);
-    }
-
-    /* 任一路数据未稳定：本轮不更新任何状态 */
-    for(i = 0; i < TRACK_NUM; i++)
-    {
-        if(f[i] == 2)
-            return 0;
+        f[i] = Track_Filter(Track_ReadRaw(i), &Track_History[i], &Track_Stable[i]);
     }
 
     for(i = 0; i < TRACK_NUM; i++)
@@ -370,9 +370,18 @@ void Track_ClearCrossFlag(void)
 }
 
 
-/* 复位循迹动态状态：切回循迹模式时调用，清零误差、丢线与路口锁存计数 */
+/* 复位循迹动态状态：切回循迹模式时调用，清零误差、丢线与路口锁存计数，并按当前瞬时电平对齐滤波状态 */
 void Track_ResetState(void)
 {
+    uint8_t i;
+
+    for(i = 0; i < TRACK_NUM; i++)
+    {
+        uint8_t raw = Track_ReadRaw(i);
+        Track_Stable[i]  = raw;
+        Track_History[i] = (raw != 0U) ? 0x1FU : 0x00U;
+    }
+
     Track_Error = 0;
     Lost_Flag = 0;
     LostCnt = 0;

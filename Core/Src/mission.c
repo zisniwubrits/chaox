@@ -192,6 +192,44 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
     return &kRingReturnTable[0];
 }
 
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+typedef struct
+{
+    const char *sign;
+    long        whole;
+    long        frac;
+} ImuSmoke_Fix2_t;
+
+static ImuSmoke_Fix2_t ImuSmoke_SplitFloat2(float val)
+{
+    ImuSmoke_Fix2_t out;
+    int32_t scaled = (int32_t)(val * 100.0f + ((val >= 0.0f) ? 0.5f : -0.5f));
+
+    if (scaled < 0)
+    {
+        out.sign = "-";
+        scaled   = -scaled;
+    }
+    else
+    {
+        out.sign = "";
+    }
+
+    out.whole = (long)(scaled / 100);
+    out.frac  = (long)(scaled % 100);
+    return out;
+}
+
+static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
+{
+    if (len > 0)
+    {
+        uint16_t tx_len = (len < (int)cap) ? (uint16_t)len : (uint16_t)(cap - 1U);
+        (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 10U);
+    }
+}
+#endif
+
 static void Motion_ResetTurn(uint32_t now)
 {
     s_turn_start_tick  = now;
@@ -210,6 +248,18 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_bar_hit_cnt       = 0U;
     s_gap_white_cnt     = 0U;
     Motion_ResetTurn(now);
+
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    {
+        char buf[48];
+        ImuSmoke_Fix2_t yaw_f = ImuSmoke_SplitFloat2(Mission_GetYaw());
+        int len = snprintf(buf, sizeof(buf),
+                           "[MIS] -> st=%u yaw=%s%ld.%02ld\r\n",
+                           (unsigned int)next_state,
+                           yaw_f.sign, yaw_f.whole, yaw_f.frac);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+    }
+#endif
 }
 
 /* 快速横线/路口检测（1 ms 节拍）：连续 >=2 ms 压黑路数达到阈值或 Track_CrossFlag 置位即触发 */
@@ -530,6 +580,15 @@ void Mission_Init(void)
     s_last_imu_tick = now;
     s_last_trk_tick = now - MISSION_TRACK_PERIOD_MS;
     s_led_tick      = now;
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    {
+        char buf[32];
+        int len = snprintf(buf, sizeof(buf),
+                           "[MIS] INIT imu=%u\r\n",
+                           (unsigned int)s_imu_online);
+        ImuSmoke_UartSend(buf, len, sizeof(buf));
+    }
+#endif
     Mission_EnterState(MISSION_INIT_CALIB, now);
 }
 
@@ -1482,42 +1541,6 @@ static uint32_t         s_smoke_state_tick    = 0U;
 static uint32_t         s_smoke_last_print_tick = 0U;
 static uint8_t          s_smoke_i2c_found_cnt   = 0U;
 static uint8_t          s_smoke_fault_print_cnt = 0U;
-
-typedef struct
-{
-    const char *sign;
-    long        whole;
-    long        frac;
-} ImuSmoke_Fix2_t;
-
-static ImuSmoke_Fix2_t ImuSmoke_SplitFloat2(float val)
-{
-    ImuSmoke_Fix2_t out;
-    int32_t scaled = (int32_t)(val * 100.0f + ((val >= 0.0f) ? 0.5f : -0.5f));
-
-    if (scaled < 0)
-    {
-        out.sign = "-";
-        scaled   = -scaled;
-    }
-    else
-    {
-        out.sign = "";
-    }
-
-    out.whole = (long)(scaled / 100);
-    out.frac  = (long)(scaled % 100);
-    return out;
-}
-
-static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
-{
-    if (len > 0)
-    {
-        uint16_t tx_len = (len < (int)cap) ? (uint16_t)len : (uint16_t)(cap - 1U);
-        (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 10U);
-    }
-}
 
 static void ImuSmoke_PrintI2cDiag(void)
 {

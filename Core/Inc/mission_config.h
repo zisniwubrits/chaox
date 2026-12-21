@@ -11,8 +11,8 @@ extern "C" {
  */
 
 /* ======================== 1. 速度与电机参数 ======================== */
-#define MISSION_BASE_SPEED                 400     /* 巡航基准 PWM（0..999，400 为实测电机起转门槛） */
-#define MISSION_SLOW_SPEED                 420     /* 空白区/精细段直行 PWM（略高于起转门槛，保证稳定起步） */
+#define MISSION_BASE_SPEED                 430     /* 巡航基准 PWM（0..999，高于 400 起转死区，防掉压不转） */
+#define MISSION_SLOW_SPEED                 430     /* 空白区/精细段直行 PWM（高于 400 起转死区，保证稳定起步） */
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */

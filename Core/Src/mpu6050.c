@@ -382,6 +382,11 @@ HAL_StatusTypeDef MPU6050_Init(void)
             }
             status = HAL_ERROR;
         }
+        if (attempt == 0U)
+        {
+            /* 冷上电总线若被从机拉死，首次失败后立即触发一次总线恢复 */
+            (void)MPU6050_RecoverBus();
+        }
         if ((uint8_t)(attempt + 1U) < MPU6050_WHO_AM_I_MAX_ATTEMPTS)
         {
             HAL_Delay(MPU6050_WHO_AM_I_RETRY_DELAY_MS);
