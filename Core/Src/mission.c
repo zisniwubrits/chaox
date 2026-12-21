@@ -979,8 +979,8 @@ void Mission_Step(void)
                 if (track_tick != 0U)
                 {
                     uint8_t branch_hit = (s_d1 == 2U)
-                                         ? ((Track_IsLeftBranch() != 0U || Track_BlackCount() >= 3U) ? 1U : 0U)
-                                         : ((Track_IsRightBranch() != 0U || Track_BlackCount() >= 3U) ? 1U : 0U);
+                                         ? ((Track_IsLeftBranch() != 0U) ? 1U : 0U)
+                                         : ((Track_IsRightBranch() != 0U) ? 1U : 0U);
                     if (branch_hit != 0U)
                     {
                         if (s_bar_hit_cnt < 0xFFU)
@@ -1022,7 +1022,7 @@ void Mission_Step(void)
 
             if (s_merge_aligned == 0U)
             {
-                /* 子阶段 1：沿圆弧末端垂直方向（-90° 或 +90°）短前移对齐转弯圆心 */
+                /* 子阶段 0：沿圆弧末端垂直方向（-90° 或 +90°）前移对齐转弯圆心 */
                 Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
 
                 if (elapsed >= MISSION_ARC_MERGE_ALIGN_MS)
@@ -1033,12 +1033,63 @@ void Mission_Step(void)
                     Motion_ResetTurn(now);
                 }
             }
-            else
+            else if (s_merge_aligned == 1U)
             {
-                /* 子阶段 2：顺滑原地转回 0° 汇入主水平线（带中路见线提前交接） */
+                /* 子阶段 1：顺滑原地转回 0° 汇入主水平线（带中路见线提前交接） */
                 if (Mission_TurnToHeadingWithLineCatch(0.0f, track_tick, now) != 0U)
                 {
-                    MPU6050_ResetYaw(0.0f);
+                    if (Track_BlackCount() >= 1U)
+                    {
+                        /* 已压到主线：归零航向并直接交接任务二循迹 */
+                        MPU6050_ResetYaw(0.0f);
+                        Track_ResetState();
+                        PID_Reset();
+                        Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    }
+                    else
+                    {
+                        /* 转完后仍全白未压到主线：转入子阶段 2 斜切捕获主线 */
+                        s_merge_aligned = 2U;
+                        s_ret_sub_tick  = now;
+                        s_line_hit_cnt  = 0U;
+                    }
+                }
+            }
+            else
+            {
+                /* 子阶段 2：数学保底斜切抓主线（前 600 ms 向主线侧斜切，600~1200 ms 反向斜切） */
+                uint32_t seek_elapsed = (uint32_t)(now - s_ret_sub_tick);
+                float    seek_yaw;
+
+                if (seek_elapsed < 600U)
+                {
+                    seek_yaw = (s_d1 == 2U) ? -18.0f : 18.0f;
+                }
+                else
+                {
+                    seek_yaw = (s_d1 == 2U) ? 18.0f : -18.0f;
+                }
+
+                Motion_DriveHeading(seek_yaw, MISSION_SLOW_SPEED);
+
+                if (track_tick != 0U)
+                {
+                    if (Track_BlackCount() >= 1U)
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+                }
+
+                if (s_line_hit_cnt >= 2U || seek_elapsed >= 1200U)
+                {
+                    /* 保留陀螺仪真实 0° 基准，平滑交接主线循迹 */
                     Track_ResetState();
                     PID_Reset();
                     Mission_EnterState(MISSION_T2_TO_MARK2, now);
