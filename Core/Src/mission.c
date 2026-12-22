@@ -1,6 +1,7 @@
 #include "mission.h"
 #include "mission_config.h"
 #include "motor.h"
+#include "encoder.h"
 #include "PID.h"
 #include "track.h"
 #include "mpu6050.h"
@@ -199,7 +200,6 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
     return &kRingReturnTable[0];
 }
 
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
 typedef struct
 {
     const char *sign;
@@ -227,6 +227,7 @@ static ImuSmoke_Fix2_t ImuSmoke_SplitFloat2(float val)
     return out;
 }
 
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
 static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
 {
     if (len > 0)
@@ -2543,6 +2544,82 @@ void Mission_TrackSmokeTest_Step(void)
         if (cross != 0U)
         {
             Track_ClearCrossFlag();
+        }
+    }
+}
+
+/* ======================== 双轮编码器串口冒烟测试 ======================== */
+
+static uint32_t s_enc_smoke_last_upd_tick   = 0U;
+static uint32_t s_enc_smoke_last_print_tick = 0U;
+
+void Mission_EncSmokeTest_Init(void)
+{
+    static const char kBanner[] =
+        "[ENC] Encoder Smoke Test Start (Left=TIM3 PB4/PB5, Right=TIM4 PD12/PD13, Motors OFF)\r\n";
+    uint32_t now;
+
+    Motor_Stop();
+    Encoder_Init();
+    Mission_LedSet(0U);
+
+    (void)HAL_UART_Transmit(&huart3,
+                            (uint8_t *)kBanner,
+                            (uint16_t)(sizeof(kBanner) - 1U),
+                            20U);
+
+    now = HAL_GetTick();
+    s_enc_smoke_last_upd_tick   = now;
+    s_enc_smoke_last_print_tick = now;
+}
+
+void Mission_EncSmokeTest_Step(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    /* 电机全程绝对禁转 */
+    Motor_Stop();
+
+    /* 10 ms 节拍采样双轮编码器，有转动时点亮 PA12 LED，静止时熄灭 */
+    if ((uint32_t)(now - s_enc_smoke_last_upd_tick) >= 10U)
+    {
+        Encoder_Data_t enc;
+
+        s_enc_smoke_last_upd_tick = now;
+        Encoder_Update();
+        Encoder_GetData(&enc);
+        Mission_LedSet((enc.left_delta != 0 || enc.right_delta != 0) ? 1U : 0U);
+    }
+
+    /* 每 150 ms 经 USART3 打印一行编码器实时数据（不用 %f） */
+    if ((uint32_t)(now - s_enc_smoke_last_print_tick) >= 150U)
+    {
+        Encoder_Data_t  enc;
+        ImuSmoke_Fix2_t dist_f;
+        long            l_cps;
+        long            r_cps;
+        char            buf[128];
+        int             len;
+
+        s_enc_smoke_last_print_tick = now;
+        Encoder_GetData(&enc);
+        dist_f = ImuSmoke_SplitFloat2(enc.dist_cm);
+        l_cps  = (long)(enc.left_cps + ((enc.left_cps >= 0.0f) ? 0.5f : -0.5f));
+        r_cps  = (long)(enc.right_cps + ((enc.right_cps >= 0.0f) ? 0.5f : -0.5f));
+
+        len = snprintf(buf, sizeof(buf),
+                       "[ENC] L_tot=%ld R_tot=%ld | dL=%d dR=%d | L_cps=%ld R_cps=%ld | dist=%s%ld.%02ld cm\r\n",
+                       (long)enc.left_total,
+                       (long)enc.right_total,
+                       (int)enc.left_delta,
+                       (int)enc.right_delta,
+                       l_cps,
+                       r_cps,
+                       dist_f.sign, dist_f.whole, dist_f.frac);
+        if (len > 0)
+        {
+            uint16_t tx_len = (len < (int)sizeof(buf)) ? (uint16_t)len : (uint16_t)(sizeof(buf) - 1U);
+            (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 20U);
         }
     }
 }
