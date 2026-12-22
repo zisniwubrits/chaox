@@ -1036,8 +1036,9 @@ void Mission_Step(void)
         {
             float   yaw          = Mission_GetYaw();
             int8_t  expected_dir = (s_d1 == 2U) ? -1 : 1;
-            uint8_t in_arc       = ((s_d1 == 2U && yaw <= -18.0f) ||
-                                    (s_d1 == 3U && yaw >= 18.0f)) ? 1U : 0U;
+            uint8_t in_arc       = (elapsed >= MISSION_CM_TO_MS(25.0f) ||
+                                    (s_d1 == 2U && yaw <= -8.0f) ||
+                                    (s_d1 == 3U && yaw >= 8.0f)) ? 1U : 0U;
             int16_t straight_cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                                    ? MISSION_ARC_SLOW_OUTER_PWM : 580;
             int16_t outer_cap    = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
