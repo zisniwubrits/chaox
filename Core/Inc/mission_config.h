@@ -11,11 +11,13 @@ extern "C" {
  */
 
 /* ======================== 1. 速度与电机参数 ======================== */
-#define MISSION_BASE_SPEED                 445     /* 巡航基准 PWM（0..999，小偏角双轮保持 >=410 死区之上） */
-#define MISSION_SLOW_SPEED                 445     /* 空白区/精细段直行 PWM（小偏角双轮保持 >=410 死区之上） */
-#define MISSION_ARC_BASE_PWM               420     /* 圆弧内零偏直行基准 PWM（贴近 400 死区上沿，慢而稳） */
-#define MISSION_ARC_SLOW_OUTER_PWM         455     /* 圆弧末端降速与切直道软接管外轮上限 */
-#define MISSION_ARC_CRUISE_OUTER_PWM       470     /* 圆弧全程巡航外轮上限（低速稳跟 R30/R50 圆弧） */
+#define MISSION_BASE_SPEED                 405     /* 巡航/对正基准 PWM（0..999，慢速稳行） */
+#define MISSION_SLOW_SPEED                 405     /* 空白区/精细段直行 PWM（慢速稳行） */
+#define MISSION_TRACK_STRAIGHT_BASE_PWM    385     /* 循迹直行慢速滚动基准 PWM */
+#define MISSION_TRACK_KICK_MS              80U     /* 状态切入前 80 ms 轻推克服静摩擦时长（ms） */
+#define MISSION_ARC_BASE_PWM               375     /* 圆弧内慢速滚动基准 PWM */
+#define MISSION_ARC_SLOW_OUTER_PWM         435     /* 圆弧末端降速与切直道软接管外轮上限 */
+#define MISSION_ARC_CRUISE_OUTER_PWM       445     /* 圆弧全程巡航外轮上限（低速稳跟 R30/R50 圆弧） */
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
