@@ -387,52 +387,88 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 /* 1. 实线循迹内核：防死区平滑查表 + 外轮上限 + 轻陀螺仪阻尼（小偏差双轮保持 >=405 不骤停，大偏差仅单侧降 0 绝不反转甩尾） */
 static void Motion_FollowSolidCap(uint8_t track_updated, int16_t outer_cap)
 {
-    if (outer_cap < 465)
+    if (outer_cap < 440)
     {
-        outer_cap = 465;
+        outer_cap = 440;
     }
 
     if (track_updated != 0U)
     {
         int16_t err     = Track_Error;
         int16_t abs_err = (err < 0) ? (int16_t)(-err) : err;
+        uint8_t arc_mode = (outer_cap <= MISSION_ARC_CRUISE_OUTER_PWM) ? 1U : 0U;
 
         if (abs_err == 0)
         {
-            /* 直行对中：440/440 叠加轻度陀螺仪阻尼（±25 限幅，双轮始终在 [415, 465] 平稳直行） */
-            float gz_raw = (s_imu_online != 0U) ? (0.25f * Mission_GetGyroZ()) : 0.0f;
-            int16_t damp = Mission_ClampI16((int32_t)gz_raw, -25, 25);
-            LeftMotor((int16_t)(440 + damp));
-            RightMotor((int16_t)(440 - damp));
+            if (arc_mode != 0U)
+            {
+                /* 圆弧慢速直行对中：420/420 叠加轻度陀螺仪阻尼（±15 限幅，双轮在 [405, 435]） */
+                float gz_raw = (s_imu_online != 0U) ? (0.25f * Mission_GetGyroZ()) : 0.0f;
+                int16_t damp = Mission_ClampI16((int32_t)gz_raw, -15, 15);
+                LeftMotor((int16_t)(MISSION_ARC_BASE_PWM + damp));
+                RightMotor((int16_t)(MISSION_ARC_BASE_PWM - damp));
+            }
+            else
+            {
+                /* 直道对中：440/440 叠加轻度陀螺仪阻尼（±25 限幅，双轮始终在 [415, 465] 平稳直行） */
+                float gz_raw = (s_imu_online != 0U) ? (0.25f * Mission_GetGyroZ()) : 0.0f;
+                int16_t damp = Mission_ClampI16((int32_t)gz_raw, -25, 25);
+                LeftMotor((int16_t)(440 + damp));
+                RightMotor((int16_t)(440 - damp));
+            }
         }
         else
         {
             int16_t inner_pwm;
             int16_t outer_pwm;
 
-            if (abs_err <= 2)
+            if (arc_mode != 0U)
             {
-                /* 温和微调：双轮均在 400 死区之上，零顿挫 */
-                inner_pwm = 415;
-                outer_pwm = 465;
-            }
-            else if (abs_err <= 4)
-            {
-                /* 顺滑中微调：内轮保持 405 不骤停 */
-                inner_pwm = 405;
-                outer_pwm = (outer_cap < 500) ? outer_cap : 500;
-            }
-            else if (abs_err <= 8)
-            {
-                /* 中弯顺滑跟线：内轮降 0，外轮受 outer_cap 限制 */
-                inner_pwm = 0;
-                outer_pwm = (outer_cap < 530) ? outer_cap : 530;
+                if (abs_err <= 2)
+                {
+                    /* 圆弧慢速温和微调：双轮 405 / 445 */
+                    inner_pwm = 405;
+                    outer_pwm = (outer_cap < 445) ? outer_cap : 445;
+                }
+                else if (abs_err <= 4)
+                {
+                    /* 圆弧慢速中微调：内轮保持 405 不骤停，外轮按 outer_cap */
+                    inner_pwm = 405;
+                    outer_pwm = outer_cap;
+                }
+                else
+                {
+                    /* 圆弧中/急弯跟线（abs_err <= 8 及 > 8）：内轮降 0，外轮按 outer_cap，绝不反转甩尾 */
+                    inner_pwm = 0;
+                    outer_pwm = outer_cap;
+                }
             }
             else
             {
-                /* R30 急弯边缘单灯：内轮降 0，外轮受 outer_cap 限制，绝不反转甩尾 */
-                inner_pwm = 0;
-                outer_pwm = (outer_cap < 580) ? outer_cap : 580;
+                if (abs_err <= 2)
+                {
+                    /* 温和微调：双轮均在 400 死区之上，零顿挫 */
+                    inner_pwm = 415;
+                    outer_pwm = 465;
+                }
+                else if (abs_err <= 4)
+                {
+                    /* 顺滑中微调：内轮保持 405 不骤停 */
+                    inner_pwm = 405;
+                    outer_pwm = (outer_cap < 500) ? outer_cap : 500;
+                }
+                else if (abs_err <= 8)
+                {
+                    /* 中弯顺滑跟线：内轮降 0，外轮受 outer_cap 限制 */
+                    inner_pwm = 0;
+                    outer_pwm = (outer_cap < 530) ? outer_cap : 530;
+                }
+                else
+                {
+                    /* R30 急弯边缘单灯：内轮降 0，外轮受 outer_cap 限制，绝不反转甩尾 */
+                    inner_pwm = 0;
+                    outer_pwm = (outer_cap < 580) ? outer_cap : 580;
+                }
             }
 
             if (err > 0)
@@ -484,7 +520,7 @@ static void Motion_DriveHeading(float target_yaw, int16_t base_speed)
     RightMotor(right_pwm);
 }
 
-/* 2. 虚线循迹：压黑时用防死区平滑查表（限速 490），白间隙禁止后退，无缝切换 IMU 定航向保持 */
+/* 2. 虚线循迹：压黑时用防死区平滑查表（限速 MISSION_ARC_SLOW_OUTER_PWM），白间隙禁止后退，无缝切换 IMU 定航向保持 */
 static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
 {
     if (Lost_Flag != 0U || Track_IsAllWhite() != 0U)
@@ -658,9 +694,9 @@ static void Motion_FollowCurve(uint8_t track_updated,
                                uint32_t state_elapsed,
                                int16_t outer_cap)
 {
-    if (outer_cap < 465)
+    if (outer_cap < 440)
     {
-        outer_cap = 465;
+        outer_cap = 440;
     }
 
     if (Lost_Flag == 0U)
@@ -676,8 +712,8 @@ static void Motion_FollowCurve(uint8_t track_updated,
             if ((expected_dir < 0 && Track_Error >= 8) ||
                 (expected_dir > 0 && Track_Error <= -8))
             {
-                LeftMotor(440);
-                RightMotor(440);
+                LeftMotor(MISSION_ARC_BASE_PWM);
+                RightMotor(MISSION_ARC_BASE_PWM);
                 return;
             }
         }
@@ -712,8 +748,8 @@ static void Motion_FollowCurve(uint8_t track_updated,
     else
     {
         /* 超过 450 ms：慢速直行向前寻线，杜绝原地绕圈 */
-        LeftMotor(440);
-        RightMotor(440);
+        LeftMotor(MISSION_ARC_BASE_PWM);
+        RightMotor(MISSION_ARC_BASE_PWM);
     }
 }
 
@@ -1042,7 +1078,7 @@ void Mission_Step(void)
             int16_t straight_cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                                    ? MISSION_ARC_SLOW_OUTER_PWM : 580;
             int16_t outer_cap    = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
-                                   ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+                                   ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
 
 #if (MISSION_STOP_AFTER_TASK1 != 0U)
             Track_ClearCrossFlag();
@@ -1603,7 +1639,7 @@ void Mission_Step(void)
                                     ? (delta_yaw - plan->arc_delta_deg)
                                     : (plan->arc_delta_deg - delta_yaw);
             int16_t  outer_cap    = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
-                                    ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+                                    ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
 
             /* 沿圆环行驶途经 6/7 分支时直接忽略横向交叉标志 */
             Track_ClearCrossFlag();
@@ -1684,7 +1720,7 @@ void Mission_Step(void)
                                     ? (delta_yaw - ret_plan->arc_delta_deg)
                                     : (ret_plan->arc_delta_deg - delta_yaw);
             int16_t  outer_cap    = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
-                                    ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+                                    ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
 
             Track_ClearCrossFlag();
 
@@ -1829,7 +1865,7 @@ void Mission_Step(void)
                 int8_t   expected_dir = (MISSION_RETURN_SIDE == 2U) ? 1 : -1;
                 float    rem_180      = Mission_Fabs(MPU6050_AngleDiff(180.0f, Mission_GetYawWrapped()));
                 int16_t  outer_cap    = (rem_180 <= (90.0f - MISSION_ARC_SLOW_YAW_DEG))
-                                        ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+                                        ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
 
                 Track_ClearCrossFlag();
 
