@@ -84,6 +84,10 @@ extern volatile uint32_t g_imu_smoke_i2c_err;
 void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test);
 void Mission_ImuSmokeTest_Step(void);
 
+/* 五路循迹传感器串口冒烟测试接口（USART3 实时打印，电机全程禁转） */
+void Mission_TrackSmokeTest_Init(void);
+void Mission_TrackSmokeTest_Step(void);
+
 #ifdef __cplusplus
 }
 #endif

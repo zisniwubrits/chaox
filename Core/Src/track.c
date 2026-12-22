@@ -91,6 +91,17 @@ uint8_t Track_BlackCount(void)
 }
 
 
+/* 瞬时读取第 idx 路灰度（不走滤波）：idx = 0..4 对应左->右 S0(PD3)..S4(PD4)。
+   该路识别到黑线返回 1U，白底或越界返回 0U（与 Track_BlackCount 同极性）。 */
+uint8_t Track_IsSensorBlack(uint8_t idx)
+{
+    if(idx >= TRACK_NUM)
+        return 0U;
+
+    return (Track_ReadRaw(idx) == 0U) ? 1U : 0U;
+}
+
+
 /* 瞬时判断（不走滤波）：左侧三路 S0、S1、S2 同时压黑返回 1，否则 0（与 Track_BlackCount 同极性） */
 uint8_t Track_IsLeftBranch(void)
 {

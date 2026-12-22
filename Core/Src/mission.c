@@ -5,10 +5,10 @@
 #include "track.h"
 #include "mpu6050.h"
 #include "vision_uart.h"
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-#include "i2c.h"
 #include "usart.h"
 #include <stdio.h>
+#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+#include "i2c.h"
 #endif
 
 /*
@@ -2457,6 +2457,92 @@ void Mission_ImuSmokeTest_Step(void)
             Motor_Stop();
             Mission_LedSet(1U);
             break;
+        }
+    }
+}
+
+/* ======================== 五路循迹传感器串口冒烟测试 ======================== */
+
+static uint32_t s_trk_smoke_last_trk_tick   = 0U;
+static uint32_t s_trk_smoke_last_print_tick = 0U;
+
+void Mission_TrackSmokeTest_Init(void)
+{
+    static const char kBanner[] =
+        "[TRK] Track Smoke Test Start (Left->Right: S0=PD3 S1=PD0 S2=PD1 S3=PD2 S4=PD4, #=BLACK .=WHITE)\r\n";
+    uint32_t now;
+
+    Motor_Stop();
+    Track_ResetState();
+    Mission_LedSet(0U);
+
+    (void)HAL_UART_Transmit(&huart3,
+                            (uint8_t *)kBanner,
+                            (uint16_t)(sizeof(kBanner) - 1U),
+                            20U);
+
+    now = HAL_GetTick();
+    s_trk_smoke_last_trk_tick   = now;
+    s_trk_smoke_last_print_tick = now;
+}
+
+void Mission_TrackSmokeTest_Step(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    /* 电机全程绝对不工作 */
+    Motor_Stop();
+
+    /* 1 ms 节拍更新循迹状态 */
+    if ((uint32_t)(now - s_trk_smoke_last_trk_tick) >= 1U)
+    {
+        s_trk_smoke_last_trk_tick = now;
+        (void)Track_Read();
+    }
+
+    /* PA12 LED 实时反映是否检测到黑线（任意一路压黑亮灯，全白灭灯） */
+    Mission_LedSet((Track_BlackCount() > 0U) ? 1U : 0U);
+
+    /* 每 100 ms 通过 USART3 打印 5 路实时状态 */
+    if ((uint32_t)(now - s_trk_smoke_last_print_tick) >= 100U)
+    {
+        uint8_t s0    = Track_IsSensorBlack(0U);
+        uint8_t s1    = Track_IsSensorBlack(1U);
+        uint8_t s2    = Track_IsSensorBlack(2U);
+        uint8_t s3    = Track_IsSensorBlack(3U);
+        uint8_t s4    = Track_IsSensorBlack(4U);
+        uint8_t cnt   = (uint8_t)(s0 + s1 + s2 + s3 + s4);
+        uint8_t cross = Track_CrossFlag;
+        char buf[128];
+        int len;
+
+        s_trk_smoke_last_print_tick = now;
+        len = snprintf(buf, sizeof(buf),
+                       "[TRK] [%c%c%c%c%c] S0:%u S1:%u S2:%u S3:%u S4:%u | cnt=%u err=%+d dir=%+d lost=%u cross=%u\r\n",
+                       (s0 != 0U) ? '#' : '.',
+                       (s1 != 0U) ? '#' : '.',
+                       (s2 != 0U) ? '#' : '.',
+                       (s3 != 0U) ? '#' : '.',
+                       (s4 != 0U) ? '#' : '.',
+                       (unsigned int)s0,
+                       (unsigned int)s1,
+                       (unsigned int)s2,
+                       (unsigned int)s3,
+                       (unsigned int)s4,
+                       (unsigned int)cnt,
+                       (int)Track_Error,
+                       (int)LastDirection,
+                       (unsigned int)Lost_Flag,
+                       (unsigned int)cross);
+        if (len > 0)
+        {
+            uint16_t tx_len = (len < (int)sizeof(buf)) ? (uint16_t)len : (uint16_t)(sizeof(buf) - 1U);
+            (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 20U);
+        }
+
+        if (cross != 0U)
+        {
+            Track_ClearCrossFlag();
         }
     }
 }
