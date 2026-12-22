@@ -11,8 +11,9 @@ extern "C" {
  */
 
 /* ======================== 1. 速度与电机参数 ======================== */
-#define MISSION_BASE_SPEED                 430     /* 巡航基准 PWM（0..999，高于 400 起转死区，防掉压不转） */
-#define MISSION_SLOW_SPEED                 430     /* 空白区/精细段直行 PWM（高于 400 起转死区，保证稳定起步） */
+#define MISSION_BASE_SPEED                 445     /* 巡航基准 PWM（0..999，小偏角双轮保持 >=410 死区之上） */
+#define MISSION_SLOW_SPEED                 445     /* 空白区/精细段直行 PWM（小偏角双轮保持 >=410 死区之上） */
+#define MISSION_ARC_SLOW_OUTER_PWM         490     /* 圆弧末端降速与切直道软接管外轮上限 */
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
@@ -37,7 +38,9 @@ extern "C" {
 /* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
 #define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
 #define MISSION_ALIGN0_EARLY_YAW_DEG       22.0f   /* 回正 0° 时航向进入 ±22° 内启用中路见线提前交接 */
+#define MISSION_PENT_EARLY_YAW_DEG         12.0f   /* 正五边形 72° 拐角专用收窄提前见线窗（deg） */
 #define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
+#define MISSION_SOFT_TAKEOVER_MS           160U    /* 转向切回直道后前 160 ms 软接管限速 */
 
 /* 原地闭环单次连续顺滑 PD 转向参数 */
 #define MISSION_TURN_KP                    4.5f    /* 原地转向比例增益（PWM / deg） */
@@ -78,8 +81,11 @@ extern "C" {
 #define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
 #define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
+#define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
+#define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路多路压黑检测 */
 #define MISSION_ARC_FORCE_YAW_DEG          65.0f   /* R30 圆弧转角达到 ±65° 强制进入直角弯汇入主路 */
+#define MISSION_MERGE_BRAKE_MS             60U     /* 出弧触发汇入后先 60 ms 短刹车消惯性 */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 2.5f   /* 汇入主路 0° 后到 2 号短横线最小门控距离（约 90 ms，仅清出交界口） */
@@ -100,6 +106,7 @@ extern "C" {
 #define MISSION_RING_RADIUS_CM             50.0f   /* 圆环半径 */
 #define MISSION_DIST_RING_ARC_45_CM        39.3f   /* 圆环 45° 弧长（R=50 cm） */
 #define MISSION_DIST_RING_ARC_135_CM       117.8f  /* 圆环 135° 弧长（R=50 cm） */
+#define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* R50 圆环距目标转角 ≤20° 时提前降速 */
 #define MISSION_ARC_YAW_TOL_DEG            6.0f    /* 圆环累计转角提前切换容差（deg） */
 #define MISSION_DIST_RING_DIAG_CM          100.0f  /* 过中心区 O 的虚线斜线直径长度 */
 
@@ -113,6 +120,7 @@ extern "C" {
 
 /* 通用特征检测滤波与转弯圆心对齐参数 */
 #define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 2 ms） */
+#define MISSION_CROSS_REARM_MS             60U     /* 横线/路口重武装：需先连续 60 ms 稳定窄线（1..2 路压黑） */
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
 #define MISSION_GAP_PIVOT_ALIGN_MS         280U    /* 检测到断线端后沿 0° 继续前移时长（ms，对齐断线端旋转轴心） */
 #define MISSION_GAP_REJOIN_ADVANCE_MS      100U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，微前移即停住回正 0°，避免冲过水平线） */
