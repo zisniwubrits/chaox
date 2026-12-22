@@ -1034,11 +1034,16 @@ void Mission_Step(void)
 
         case MISSION_T1_ARC_TO_MAIN:
         {
-#if (MISSION_STOP_AFTER_TASK1 != 0U)
+            float   yaw          = Mission_GetYaw();
             int8_t  expected_dir = (s_d1 == 2U) ? -1 : 1;
-            int16_t outer_cap    = (Mission_Fabs(Mission_GetYaw()) >= MISSION_ARC_SLOW_YAW_DEG)
+            uint8_t in_arc       = ((s_d1 == 2U && yaw <= -18.0f) ||
+                                    (s_d1 == 3U && yaw >= 18.0f)) ? 1U : 0U;
+            int16_t straight_cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                                   ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+            int16_t outer_cap    = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
                                    ? MISSION_ARC_SLOW_OUTER_PWM : 580;
 
+#if (MISSION_STOP_AFTER_TASK1 != 0U)
             Track_ClearCrossFlag();
             if (elapsed >= MISSION_CM_TO_MS(35.0f))
             {
@@ -1048,14 +1053,7 @@ void Mission_Step(void)
                 Mission_EnterState(MISSION_FINISH, now);
                 break;
             }
-
-            Motion_FollowCurve(track_updated, expected_dir, elapsed, outer_cap);
-            break;
 #else
-            float   yaw          = Mission_GetYaw();
-            int8_t  expected_dir = (s_d1 == 2U) ? -1 : 1;
-            int16_t outer_cap    = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
-                                   ? MISSION_ARC_SLOW_OUTER_PWM : 580;
             uint8_t merge_ready  = 0U;
             uint8_t force_merge  = 0U;
             uint8_t t_hit        = 0U;
@@ -1105,10 +1103,19 @@ void Mission_Step(void)
                 Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
                 break;
             }
-
-            Motion_FollowCurve(track_updated, expected_dir, elapsed, outer_cap);
-            break;
 #endif
+
+            if (in_arc == 0U)
+            {
+                /* 40 cm 水平短直线段：对称无偏循迹，瞬间丢线按 0° IMU 保直，不启用方向锁 */
+                Motion_FollowSolidWithFallbackCap(0.0f, track_updated, straight_cap);
+            }
+            else
+            {
+                /* 已真正进入 R30 圆弧：启用顺弧追线，传 MISSION_ARC_LOCK_MS 避免弧中段误屏蔽 */
+                Motion_FollowCurve(track_updated, expected_dir, MISSION_ARC_LOCK_MS, outer_cap);
+            }
+            break;
         }
 
         case MISSION_T1_MERGE_MAIN:
