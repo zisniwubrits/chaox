@@ -88,6 +88,10 @@ void Mission_ImuSmokeTest_Step(void);
 void Mission_TrackSmokeTest_Init(void);
 void Mission_TrackSmokeTest_Step(void);
 
+/* 双轮编码器串口冒烟测试接口（USART3 实时打印，电机全程禁转） */
+void Mission_EncSmokeTest_Init(void);
+void Mission_EncSmokeTest_Step(void);
+
 #ifdef __cplusplus
 }
 #endif
