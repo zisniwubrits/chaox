@@ -12,14 +12,14 @@ extern "C" {
 #define ENCODER_LEFT_SIGN       (+1)
 #endif
 
-/* 右轮前进计数符号（+1 或 -1，支持外部编译宏覆写） */
+/* 右轮前进计数符号（+1 或 -1，支持外部编译宏覆写；镜像安装取 -1） */
 #ifndef ENCODER_RIGHT_SIGN
-#define ENCODER_RIGHT_SIGN      (+1)
+#define ENCODER_RIGHT_SIGN      (-1)
 #endif
 
-/* 每厘米对应编码器计数（默认占位标定值，后续手推实测填入真实值） */
+/* 每厘米对应编码器计数（手推 10 cm 实测标定值：(4810 + 4637) / 2 / 10） */
 #ifndef ENCODER_COUNTS_PER_CM
-#define ENCODER_COUNTS_PER_CM   60.0f
+#define ENCODER_COUNTS_PER_CM   472.4f
 #endif
 
 /* 双轮编码器采样与里程数据 */
