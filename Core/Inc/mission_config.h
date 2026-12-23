@@ -100,10 +100,10 @@ extern "C" {
 #define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
 #define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
-#define MISSION_T1_GAP_TURN_DEG            40.0f   /* 任务一断线端穿越空白区转向角（deg，默认 40°） */
+#define MISSION_T1_GAP_TURN_DEG            45.0f   /* 任务一断线端穿越空白区转向角（deg，闭环里程 + IMU 标准 45°） */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
-#define MISSION_DIST_GAP_MIN_CM            18.0f   /* 空白区盲走最小门控（约 640 ms，既防断线端误触发，又远小于 45 cm 空白区不会错过 2 号线） */
-#define MISSION_DIST_GAP_MAX_CM            90.0f   /* 空白区盲走最大保护距离（拉宽兜底超时到 ~3.2 s，正常靠真正识别到 2 号线触发右转） */
+#define MISSION_DIST_GAP_MIN_CM            8.0f    /* 空白区盲走最小门控（8 cm 足够离开断线端，绝不屏蔽 2/3 号线） */
+#define MISSION_DIST_GAP_MAX_CM            48.0f   /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
@@ -148,7 +148,7 @@ extern "C" {
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
 #define MISSION_GAP_PIVOT_ALIGN_MS         280U    /* 检测到断线端后沿 0° 继续前移时长（ms，对齐断线端旋转轴心） */
 #define MISSION_GAP_REJOIN_ADVANCE_MS      100U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，微前移即停住回正 0°，避免冲过水平线） */
-#define MISSION_GAP_LINE_HIT_FRAMES        5U      /* 空白区见线退出所需连续压黑帧数（连续 5 ms 压黑确认踩上 2 号线，兼顾防毛刺与高速斜穿捕获） */
+#define MISSION_GAP_LINE_HIT_FRAMES        3U      /* 空白区见线退出所需连续压黑帧数（14 cm/s 闭环下连续 3 ms 压黑精准捕获） */
 #define MISSION_MARK2_YAW_GATE_DEG         40.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
 
 /* ======================== 5. 提示与扩展钩子 ======================== */

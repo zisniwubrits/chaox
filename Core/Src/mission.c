@@ -106,6 +106,7 @@ static uint32_t        s_ret_sub_tick        = 0U;
 static uint8_t         s_line_hit_cnt        = 0U;
 static uint8_t         s_bar_hit_cnt         = 0U;
 static uint16_t        s_gap_white_cnt       = 0U;
+static uint16_t        s_diag_black_cnt      = 0U;
 static uint32_t        s_curve_lost_tick     = 0U;
 static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
@@ -317,6 +318,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_line_hit_cnt        = 0U;
     s_bar_hit_cnt         = 0U;
     s_gap_white_cnt       = 0U;
+    s_diag_black_cnt      = 0U;
     s_curve_lost_tick     = 0U;
     s_merge_phase         = 0U;
     s_merge_phase_tick    = now;
@@ -1054,7 +1056,14 @@ void Mission_Step(void)
                 {
                     Mission_LedSet(1U);
                     Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
+                    break;
                 }
+            }
+
+            if (dist >= MISSION_DIST_GAP_MAX_CM || elapsed >= 4500U)
+            {
+                Mission_LedSet(0U);
+                Mission_EnterState(MISSION_T1_GAP_REJOIN_ADVANCE, now);
             }
             break;
         }
@@ -1192,6 +1201,7 @@ void Mission_Step(void)
                 dist >= 110.0f ||
                 elapsed >= (MISSION_CM_TO_MS(110.0f) * 2U))
             {
+                Motion_StopAll();
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
                 break;
@@ -1239,8 +1249,7 @@ void Mission_Step(void)
             }
             else if (s_merge_phase == 1U)
             {
-                /* 子阶段 1：未压线单侧前进绕弯找主线（直接 PWM，关闭速度环） */
-                s_speed_ctrl_active = 0U;
+                /* 子阶段 1：未压线单侧前进绕弯找主线（速度闭环 14 cm/s，不受电池压降影响） */
                 if (black_cnt >= 1U ||
                     abs_yaw <= 20.0f ||
                     (uint32_t)(now - s_merge_phase_tick) >= 1200U)
@@ -1252,13 +1261,11 @@ void Mission_Step(void)
                 }
                 else if (s_d1 == 2U)
                 {
-                    LeftMotor(0);
-                    RightMotor(MISSION_MERGE_PIVOT_PWM);
+                    Motion_SetTargetSpeed(0.0f, MISSION_SPEED_ALIGN_CMS);
                 }
                 else
                 {
-                    LeftMotor(MISSION_MERGE_PIVOT_PWM);
-                    RightMotor(0);
+                    Motion_SetTargetSpeed(MISSION_SPEED_ALIGN_CMS, 0.0f);
                 }
             }
             else
@@ -1381,7 +1388,7 @@ void Mission_Step(void)
         {
             uint8_t vertex_hit = 0U;
 
-            if (dist < 14.0f)
+            if (dist < 12.0f)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1457,7 +1464,7 @@ void Mission_Step(void)
                 break;
             }
 
-            if (dist < 24.0f)
+            if (dist < 22.0f)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt   = 0U;
@@ -1486,7 +1493,7 @@ void Mission_Step(void)
                 {
                     Track_ClearCrossFlag();
                     if (s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        dist >= 44.0f ||
+                        dist >= 43.0f ||
                         elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
                     {
                         corner_hit = 1U;
@@ -1497,7 +1504,7 @@ void Mission_Step(void)
                     uint8_t t_hit = Mission_CheckCrossBar(track_tick);
                     if (t_hit != 0U ||
                         s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        dist >= 44.0f ||
+                        dist >= 43.0f ||
                         elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
                     {
                         corner_hit = 1U;
@@ -1737,13 +1744,57 @@ void Mission_Step(void)
         case MISSION_T4_CROSS_O_DASHED:
         {
             const RingForwardPlan_t *plan = Mission_GetRingForwardPlan(s_d3);
+            uint8_t exit_hit = 0U;
 
             if (dist < (MISSION_DIST_RING_DIAG_CM * 0.78f))
             {
                 Track_ClearCrossFlag();
+                s_bar_hit_cnt    = 0U;
+                s_line_hit_cnt   = 0U;
+                s_diag_black_cnt = 0U;
+            }
+            else
+            {
+                uint8_t cross_hit = Mission_CheckCrossBar(track_tick);
+
+                if (track_tick != 0U)
+                {
+                    uint8_t black_cnt = Track_BlackCount();
+
+                    if (black_cnt >= 3U)
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+
+                    if (black_cnt >= 1U)
+                    {
+                        if (s_diag_black_cnt < 0xFFFFU)
+                        {
+                            s_diag_black_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_diag_black_cnt = 0U;
+                    }
+                }
+
+                if (cross_hit != 0U ||
+                    s_line_hit_cnt >= 3U ||
+                    s_diag_black_cnt >= 120U)
+                {
+                    exit_hit = 1U;
+                }
             }
 
-            if (Track_CrossFlag != 0U ||
+            if (exit_hit != 0U ||
                 dist >= MISSION_DIST_RING_DIAG_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_RING_DIAG_CM) * 2U))
             {
@@ -1993,6 +2044,20 @@ void Mission_Step(void)
             Track_ClearCrossFlag();
             Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
+            if (s_ret_subphase != 0U)
+            {
+                float adv_dist = Encoder_GetDistanceCm() - s_ret_sub_dist_cm;
+
+                if (adv_dist >= MISSION_GAP_REJOIN_ADVANCE_CM ||
+                    (uint32_t)(now - s_ret_sub_tick) >= 1000U)
+                {
+                    Motion_StopAll();
+                    Mission_LedSet(0U);
+                    Mission_EnterState(MISSION_T5_ALIGN_180, now);
+                }
+                break;
+            }
+
             if (dist >= MISSION_DIST_GAP_MIN_CM)
             {
                 if (track_tick != 0U)
@@ -2010,13 +2075,22 @@ void Mission_Step(void)
                     }
                 }
 
-                if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||
-                    dist >= MISSION_DIST_GAP_MAX_CM ||
-                    elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM) * 2U))
+                if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES)
                 {
-                    Motion_StopAll();
-                    Mission_EnterState(MISSION_T5_ALIGN_180, now);
+                    Mission_LedSet(1U);
+                    s_ret_subphase    = 1U;
+                    s_ret_sub_tick    = now;
+                    s_ret_sub_dist_cm = Encoder_GetDistanceCm();
+                    break;
                 }
+            }
+
+            if (dist >= MISSION_DIST_GAP_MAX_CM || elapsed >= 4500U)
+            {
+                Mission_LedSet(0U);
+                s_ret_subphase    = 1U;
+                s_ret_sub_tick    = now;
+                s_ret_sub_dist_cm = Encoder_GetDistanceCm();
             }
             break;
         }
