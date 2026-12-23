@@ -18,11 +18,12 @@ float Motion_GetYaw(void);
 float Motion_GetYawWrapped(void);
 float Motion_GetGyroZ(void);
 
-/* 速度环 / 停机 / 转向 / 弯道丢线状态复位 */
+/* 速度环 / 停机 / 转向 / 弯道与在线记忆状态复位 */
 void Motion_ResetSpeedPid(void);
 void Motion_StopAll(void);
 void Motion_ResetTurn(uint32_t now);
 void Motion_ResetCurveLost(void);
+void Motion_UpdateOnlineMemory(void);
 
 /* 双轮目标速度设置与 10 ms 周期速度闭环执行器 */
 void Motion_SetTargetSpeed(float left_cms, float right_cms);

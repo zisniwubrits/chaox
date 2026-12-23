@@ -663,26 +663,43 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             }
             else
             {
-                /* 子阶段 1：单侧轮为圆心向前绕弯 + 盯住目标侧两路压线保线，回正 0° 后无缝切主直线 */
-                uint8_t side_on;
-                uint8_t mid_on;
-                uint8_t opp_on;
-
-                if (s_d1 == 2U)
-                {
-                    side_on = (Track_IsSensorBlack(0U) != 0U || Track_IsSensorBlack(1U) != 0U) ? 1U : 0U;
-                    opp_on  = (Track_IsSensorBlack(3U) != 0U || Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
-                }
-                else
-                {
-                    side_on = (Track_IsSensorBlack(3U) != 0U || Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
-                    opp_on  = (Track_IsSensorBlack(0U) != 0U || Track_IsSensorBlack(1U) != 0U) ? 1U : 0U;
-                }
-                mid_on = (Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
+                /* 子阶段 1：紧盯最左侧 S0（d1==3 对称 S4）单侧轮绕弯保线，回正 0° 后无缝切主直线 */
+                uint8_t outer_edge;
+                uint8_t inner_any;
+                uint8_t exit_line_on;
+                uint8_t black_cnt = Track_BlackCount();
 
                 if (track_tick != 0U)
                 {
-                    if (abs_yaw <= 12.0f && (side_on != 0U || mid_on != 0U))
+                    Motion_UpdateOnlineMemory();
+                }
+
+                if (s_d1 == 2U)
+                {
+                    outer_edge   = Track_IsSensorBlack(0U);
+                    inner_any    = (Track_IsSensorBlack(1U) != 0U ||
+                                    Track_IsSensorBlack(2U) != 0U ||
+                                    Track_IsSensorBlack(3U) != 0U ||
+                                    Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
+                    exit_line_on = (outer_edge != 0U ||
+                                    Track_IsSensorBlack(1U) != 0U ||
+                                    Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
+                }
+                else
+                {
+                    outer_edge   = Track_IsSensorBlack(4U);
+                    inner_any    = (Track_IsSensorBlack(0U) != 0U ||
+                                    Track_IsSensorBlack(1U) != 0U ||
+                                    Track_IsSensorBlack(2U) != 0U ||
+                                    Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
+                    exit_line_on = (outer_edge != 0U ||
+                                    Track_IsSensorBlack(3U) != 0U ||
+                                    Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
+                }
+
+                if (track_tick != 0U)
+                {
+                    if (abs_yaw <= 12.0f && exit_line_on != 0U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -702,57 +719,48 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     PID_Reset();
                     Mission_EnterState(MISSION_T2_TO_MARK2, now);
                 }
-                else
+                else if (outer_edge != 0U)
                 {
-                    float left_cms;
-                    float right_cms;
-
-                    if (opp_on != 0U && side_on == 0U && mid_on == 0U)
+                    /* 最左 S0（d1==3 为最右 S4）正压黑线：仅动外侧轮把车身平稳转正至 0° */
+                    if (s_d1 == 2U)
                     {
-                        /* 车头绕过头偏到黑线对侧：温和向回拉 */
-                        if (s_d1 == 2U)
-                        {
-                            left_cms  = 12.0f;
-                            right_cms = 3.0f;
-                        }
-                        else
-                        {
-                            left_cms  = 3.0f;
-                            right_cms = 12.0f;
-                        }
+                        Motion_SetTargetSpeed(0.0f, 12.5f);
                     }
-                    else if (abs_yaw > 12.0f)
+                    else
                     {
-                        /* 以内侧轮为圆心向前绕弯：压住线慢速平稳转正，全白稍快扫上主线 */
-                        float outer_cms = (side_on != 0U || mid_on != 0U) ? 12.5f : 14.5f;
-
+                        Motion_SetTargetSpeed(12.5f, 0.0f);
+                    }
+                }
+                else if (inner_any != 0U)
+                {
+                    /* S0（d1==3 为 S4）滑到黑线外侧，黑线在内侧四路下方：轻向前微调拉回最外侧压线 */
+                    if (s_d1 == 2U)
+                    {
+                        Motion_SetTargetSpeed(10.0f, 4.0f);
+                    }
+                    else
+                    {
+                        Motion_SetTargetSpeed(4.0f, 10.0f);
+                    }
+                }
+                else if (black_cnt == 0U)
+                {
+                    /* 全白丢线：优先找线 */
+                    if (abs_yaw > 12.0f)
+                    {
                         if (s_d1 == 2U)
                         {
-                            left_cms  = 0.0f;
-                            right_cms = outer_cms;
+                            Motion_SetTargetSpeed(0.0f, 14.0f);
                         }
                         else
                         {
-                            left_cms  = outer_cms;
-                            right_cms = 0.0f;
+                            Motion_SetTargetSpeed(14.0f, 0.0f);
                         }
                     }
                     else
                     {
-                        /* 航向已近 0° 但尚未满足压线退出：温和向前靠线 */
-                        if (s_d1 == 2U)
-                        {
-                            left_cms  = 8.0f;
-                            right_cms = 12.0f;
-                        }
-                        else
-                        {
-                            left_cms  = 12.0f;
-                            right_cms = 8.0f;
-                        }
+                        Motion_FollowSolidSpeed(track_updated, MISSION_SPEED_ARC_SLOW_CMS);
                     }
-
-                    Motion_SetTargetSpeed(left_cms, right_cms);
                 }
             }
             break;
