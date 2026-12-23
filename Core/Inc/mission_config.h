@@ -11,20 +11,40 @@ extern "C" {
  */
 
 /* ======================== 1. 速度与电机参数 ======================== */
-#define MISSION_BASE_SPEED                 405     /* 巡航/对正基准 PWM（0..999，慢速稳行） */
-#define MISSION_SLOW_SPEED                 405     /* 空白区/精细段直行 PWM（慢速稳行） */
-#define MISSION_TRACK_STRAIGHT_BASE_PWM    385     /* 循迹直行慢速滚动基准 PWM */
-#define MISSION_TRACK_KICK_MS              80U     /* 状态切入前 80 ms 轻推克服静摩擦时长（ms） */
-#define MISSION_ARC_BASE_PWM               375     /* 圆弧内慢速滚动基准 PWM */
-#define MISSION_ARC_SLOW_OUTER_PWM         435     /* 圆弧末端降速与切直道软接管外轮上限 */
-#define MISSION_ARC_CRUISE_OUTER_PWM       445     /* 圆弧全程巡航外轮上限（低速稳跟 R30/R50 圆弧） */
+/* 目标巡航速度（cm/s，双轮编码器速度闭环控制） */
+#define MISSION_SPEED_STRAIGHT_CMS         18.0f   /* 直道平稳巡航速度（cm/s） */
+#define MISSION_SPEED_ARC_CMS              13.0f   /* R30/R50 圆弧慢速巡航速度（cm/s） */
+#define MISSION_SPEED_ARC_SLOW_CMS         11.0f   /* 圆弧末端与切直道软接管速度（cm/s） */
+#define MISSION_SPEED_ALIGN_CMS            14.0f   /* 断线/路口前移对齐与空白直行速度（cm/s） */
+
+/* 双轮速度环前馈 + PI 参数（10 ms 固定周期执行） */
+#define MISSION_SPD_FF_BASE                335.0f  /* 起转死区前馈偏置（略低于 400 让 PI 顺滑接管） */
+#define MISSION_SPD_FF_K                   4.2f    /* 速度前馈系数（PWM / (cm/s)） */
+#define MISSION_SPD_KP                     7.5f    /* 速度比例增益 */
+#define MISSION_SPD_KI                     0.85f   /* 每 10 ms 步长积分增益 */
+#define MISSION_SPD_INT_LIMIT              190.0f  /* 抗积分饱和限幅 */
+#define MISSION_SPD_PWM_MAX                720     /* 速度环单轮最大输出 PWM */
+
+/* 厘米级精确圆心对齐宏（取代电池相关的毫秒盲猜） */
+#define MISSION_GAP_PIVOT_ALIGN_CM         9.5f    /* 断线端对齐靠后圆心前移距离（cm） */
+#define MISSION_GAP_REJOIN_ADVANCE_CM      3.5f    /* 空白区见 2/3 号线后微前移对齐距离（cm） */
+#define MISSION_PIVOT_ALIGN_CM             9.5f    /* 十字路口对齐靠后圆心前移距离（cm） */
+#define MISSION_PENT_CORNER_ALIGN_CM       6.0f    /* 正五边形 72° 拐角对齐圆心前移距离（cm） */
+
+#define MISSION_BASE_SPEED                 405     /* 兼容保留：巡航/对正基准 PWM */
+#define MISSION_SLOW_SPEED                 405     /* 兼容保留：空白区/精细段直行 PWM */
+#define MISSION_TRACK_STRAIGHT_BASE_PWM    385     /* 兼容保留：循迹直行慢速滚动基准 PWM */
+#define MISSION_TRACK_KICK_MS              80U     /* 兼容保留：起步轻推时长（ms） */
+#define MISSION_ARC_BASE_PWM               375     /* 兼容保留：圆弧内慢速滚动基准 PWM */
+#define MISSION_ARC_SLOW_OUTER_PWM         435     /* 兼容保留：圆弧末端降速外轮上限 */
+#define MISSION_ARC_CRUISE_OUTER_PWM       445     /* 兼容保留：圆弧全程巡航外轮上限 */
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
 #define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
 #define MISSION_MERGE_PIVOT_PWM            470     /* 交界处单侧前进直角转弯 PWM */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
-/* 实车巡航线速度标定（cm/s）：实测微调此值即可同步缩放所有距离时间窗口 */
+/* 宽时间兜底保护换算（cm -> ms，里程计为主门控、本宏仅作防卡死兜底） */
 #define MISSION_SPEED_CM_PER_S             28.0f
 #define MISSION_CM_TO_MS(cm)               ((uint32_t)((((float)(cm)) * 1000.0f) / (MISSION_SPEED_CM_PER_S)))
 

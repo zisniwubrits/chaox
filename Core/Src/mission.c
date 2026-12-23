@@ -93,32 +93,89 @@ static uint32_t        s_recog_retry_tick = 0U;
 #endif
 
 /* 运动辅助变量 */
-static float           s_target_yaw     = 0.0f;
-static float           s_arc_start_yaw  = 0.0f;
-static uint8_t         s_pent_edge      = 0U;
-static uint8_t         s_pent_align_active = 0U;
-static uint32_t        s_pent_corner_tick  = 0U;
-static uint8_t         s_ret_subphase      = 0U;
-static uint32_t        s_ret_sub_tick      = 0U;
-static uint8_t         s_line_hit_cnt   = 0U;
-static uint8_t         s_bar_hit_cnt    = 0U;
-static uint16_t        s_gap_white_cnt  = 0U;
-static uint32_t        s_curve_lost_tick = 0U;
-static uint8_t         s_merge_phase      = 0U;
-static uint32_t        s_merge_phase_tick = 0U;
-static uint16_t        s_narrow_cnt       = 0U;
-static uint8_t         s_cross_rearmed    = 0U;
+static float           s_target_yaw          = 0.0f;
+static float           s_arc_start_yaw       = 0.0f;
+static float           s_state_start_dist_cm = 0.0f;
+static float           s_pent_corner_dist_cm = 0.0f;
+static float           s_ret_sub_dist_cm     = 0.0f;
+static uint8_t         s_pent_edge           = 0U;
+static uint8_t         s_pent_align_active   = 0U;
+static uint32_t        s_pent_corner_tick    = 0U;
+static uint8_t         s_ret_subphase        = 0U;
+static uint32_t        s_ret_sub_tick        = 0U;
+static uint8_t         s_line_hit_cnt        = 0U;
+static uint8_t         s_bar_hit_cnt         = 0U;
+static uint16_t        s_gap_white_cnt       = 0U;
+static uint32_t        s_curve_lost_tick     = 0U;
+static uint8_t         s_merge_phase         = 0U;
+static uint32_t        s_merge_phase_tick    = 0U;
+static uint16_t        s_narrow_cnt          = 0U;
+static uint8_t         s_cross_rearmed       = 0U;
+
+/* 双轮独立速度闭环 PI 控制状态（10 ms 周期） */
+static uint8_t         s_speed_ctrl_active   = 0U;
+static float           s_target_l_cms        = 0.0f;
+static float           s_target_r_cms        = 0.0f;
+static float           s_spd_int_l           = 0.0f;
+static float           s_spd_int_r           = 0.0f;
 
 /* 原地闭环转向内部状态 */
-static uint32_t        s_turn_start_tick  = 0U;
-static uint32_t        s_turn_settle_tick = 0U;
-static uint8_t         s_turn_settling    = 0U;
+static uint32_t        s_turn_start_tick     = 0U;
+static uint32_t        s_turn_settle_tick    = 0U;
+static uint8_t         s_turn_settling       = 0U;
 
 /* ======================== 底层工具函数 ======================== */
 
 static float Mission_Fabs(float x)
 {
     return (x < 0.0f) ? -x : x;
+}
+
+static float Mission_ClampF(float val, float lo, float hi)
+{
+    if (val < lo)
+    {
+        return lo;
+    }
+    if (val > hi)
+    {
+        return hi;
+    }
+    return val;
+}
+
+static float Mission_StateDistCm(void)
+{
+    return Encoder_GetDistanceCm() - s_state_start_dist_cm;
+}
+
+static void Motion_ResetSpeedPid(void)
+{
+    s_spd_int_l = 0.0f;
+    s_spd_int_r = 0.0f;
+}
+
+static void Motion_StopAll(void)
+{
+    Motor_Stop();
+    s_speed_ctrl_active = 0U;
+    s_target_l_cms      = 0.0f;
+    s_target_r_cms      = 0.0f;
+    s_spd_int_l         = 0.0f;
+    s_spd_int_r         = 0.0f;
+}
+
+static void Motion_SetTargetSpeed(float left_cms, float right_cms)
+{
+    if (Mission_Fabs(left_cms) < 0.5f && Mission_Fabs(right_cms) < 0.5f)
+    {
+        Motion_StopAll();
+        return;
+    }
+
+    s_target_l_cms      = left_cms;
+    s_target_r_cms      = right_cms;
+    s_speed_ctrl_active = 1U;
 }
 
 static int16_t Mission_ClampI16(int32_t val, int16_t lo, int16_t hi)
@@ -248,30 +305,36 @@ static void Motion_ResetTurn(uint32_t now)
 /* 统一状态切换入口 */
 static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
 {
-    s_state             = next_state;
-    s_state_tick        = now;
-    s_pent_align_active = 0U;
-    s_pent_corner_tick  = now;
-    s_ret_subphase      = 0U;
-    s_ret_sub_tick      = now;
-    s_line_hit_cnt      = 0U;
-    s_bar_hit_cnt       = 0U;
-    s_gap_white_cnt     = 0U;
-    s_curve_lost_tick   = 0U;
-    s_merge_phase       = 0U;
-    s_merge_phase_tick  = now;
-    s_narrow_cnt        = 0U;
-    s_cross_rearmed     = 0U;
+    s_state               = next_state;
+    s_state_tick          = now;
+    s_state_start_dist_cm = Encoder_GetDistanceCm();
+    s_pent_corner_dist_cm = s_state_start_dist_cm;
+    s_ret_sub_dist_cm     = s_state_start_dist_cm;
+    s_pent_align_active   = 0U;
+    s_pent_corner_tick    = now;
+    s_ret_subphase        = 0U;
+    s_ret_sub_tick        = now;
+    s_line_hit_cnt        = 0U;
+    s_bar_hit_cnt         = 0U;
+    s_gap_white_cnt       = 0U;
+    s_curve_lost_tick     = 0U;
+    s_merge_phase         = 0U;
+    s_merge_phase_tick    = now;
+    s_narrow_cnt          = 0U;
+    s_cross_rearmed       = 0U;
+    Motion_ResetSpeedPid();
     Motion_ResetTurn(now);
 
 #if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     {
-        char buf[48];
-        ImuSmoke_Fix2_t yaw_f = ImuSmoke_SplitFloat2(Mission_GetYaw());
+        char buf[64];
+        ImuSmoke_Fix2_t yaw_f  = ImuSmoke_SplitFloat2(Mission_GetYaw());
+        ImuSmoke_Fix2_t dist_f = ImuSmoke_SplitFloat2(s_state_start_dist_cm);
         int len = snprintf(buf, sizeof(buf),
-                           "[MIS] -> st=%u yaw=%s%ld.%02ld\r\n",
+                           "[MIS] -> st=%u yaw=%s%ld.%02ld dist=%s%ld.%02ld cm\r\n",
                            (unsigned int)next_state,
-                           yaw_f.sign, yaw_f.whole, yaw_f.frac);
+                           yaw_f.sign, yaw_f.whole, yaw_f.frac,
+                           dist_f.sign, dist_f.whole, dist_f.frac);
         ImuSmoke_UartSend(buf, len, sizeof(buf));
     }
 #endif
@@ -326,7 +389,7 @@ static uint8_t Mission_CheckCrossBar(uint8_t track_tick)
 /* 启动一次停车视觉识别 */
 static void Mission_StartRecog(uint8_t stage_id, Mission_State_t next_state, uint32_t now)
 {
-    Motor_Stop();
+    Motion_StopAll();
     Mission_LedSet(1U);
 #if (MISSION_NO_VISION_MODE != 0U)
     (void)stage_id;
@@ -344,7 +407,7 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
                                  uint8_t *out_digit,
                                  uint32_t now)
 {
-    Motor_Stop();
+    Motion_StopAll();
 
 #if (MISSION_NO_VISION_MODE != 0U)
     (void)stage_id;
@@ -383,175 +446,164 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 #endif
 }
 
-/* ======================== 4 个非阻塞运动原语 ======================== */
+/* ======================== 非阻塞运动原语（双轮速度闭环 + IMU） ======================== */
 
-/* 1. 实线循迹内核：慢速强回中查表 + 起步 80 ms 破静摩擦 + 外轮上限 + 轻陀螺仪阻尼（绝不反转甩尾） */
-static void Motion_FollowSolidCap(uint8_t track_updated, int16_t outer_cap)
+/* 0. 双轮独立速度闭环 PI 执行器（每 10 ms 在 Encoder_Update() 与状态机之后运行） */
+static void Motion_RunSpeedLoop10ms(void)
 {
-    if (outer_cap < MISSION_ARC_SLOW_OUTER_PWM)
+    if (s_speed_ctrl_active == 0U)
     {
-        outer_cap = MISSION_ARC_SLOW_OUTER_PWM;
+        return;
     }
 
-    if (track_updated != 0U)
+    /* 左轮速度环：前馈 + PI */
+    if (Mission_Fabs(s_target_l_cms) < 0.5f)
     {
-        int16_t err      = Track_Error;
-        int16_t abs_err  = (err < 0) ? (int16_t)(-err) : err;
-        uint8_t arc_mode = (outer_cap <= MISSION_ARC_CRUISE_OUTER_PWM) ? 1U : 0U;
-        uint8_t kick     = ((uint32_t)(HAL_GetTick() - s_state_tick) < MISSION_TRACK_KICK_MS) ? 1U : 0U;
+        s_spd_int_l = 0.0f;
+        LeftMotor(0);
+    }
+    else
+    {
+        float actual_l = Encoder_GetLeftSpeedCms();
+        float err_l    = s_target_l_cms - actual_l;
+        float ff_l     = (s_target_l_cms > 0.0f)
+                         ? (MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_l_cms))
+                         : (-MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_l_cms));
+        float out_l;
 
-        if (abs_err == 0)
+        s_spd_int_l = Mission_ClampF(s_spd_int_l + (err_l * MISSION_SPD_KI),
+                                     -MISSION_SPD_INT_LIMIT,
+                                     MISSION_SPD_INT_LIMIT);
+        out_l = ff_l + (MISSION_SPD_KP * err_l) + s_spd_int_l;
+
+        if (out_l >= 0.0f)
         {
-            if (arc_mode != 0U)
-            {
-                /* 圆弧慢速直行对中：375/375 叠加轻度陀螺仪阻尼（±15 限幅）；前 80 ms 起步最低抬到 440 */
-                int16_t base   = MISSION_ARC_BASE_PWM;
-                float   gz_raw = (s_imu_online != 0U) ? (0.25f * Mission_GetGyroZ()) : 0.0f;
-                int16_t damp   = Mission_ClampI16((int32_t)gz_raw, -15, 15);
-                if (kick != 0U && base < 440)
-                {
-                    base = 440;
-                }
-                LeftMotor((int16_t)(base + damp));
-                RightMotor((int16_t)(base - damp));
-            }
-            else
-            {
-                /* 直道慢速对中：385/385 叠加轻度陀螺仪阻尼（±20 限幅）；前 80 ms 起步最低抬到 440 */
-                int16_t base   = MISSION_TRACK_STRAIGHT_BASE_PWM;
-                float   gz_raw = (s_imu_online != 0U) ? (0.25f * Mission_GetGyroZ()) : 0.0f;
-                int16_t damp   = Mission_ClampI16((int32_t)gz_raw, -20, 20);
-                if (kick != 0U && base < 440)
-                {
-                    base = 440;
-                }
-                LeftMotor((int16_t)(base + damp));
-                RightMotor((int16_t)(base - damp));
-            }
+            LeftMotor(Mission_ClampI16((int32_t)(out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
         }
         else
         {
-            int16_t inner_pwm;
-            int16_t outer_pwm;
+            LeftMotor_Back(Mission_ClampI16((int32_t)(-out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
+        }
+    }
 
-            if (arc_mode != 0U)
+    /* 右轮速度环：前馈 + PI */
+    if (Mission_Fabs(s_target_r_cms) < 0.5f)
+    {
+        s_spd_int_r = 0.0f;
+        RightMotor(0);
+    }
+    else
+    {
+        float actual_r = Encoder_GetRightSpeedCms();
+        float err_r    = s_target_r_cms - actual_r;
+        float ff_r     = (s_target_r_cms > 0.0f)
+                         ? (MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_r_cms))
+                         : (-MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_r_cms));
+        float out_r;
+
+        s_spd_int_r = Mission_ClampF(s_spd_int_r + (err_r * MISSION_SPD_KI),
+                                     -MISSION_SPD_INT_LIMIT,
+                                     MISSION_SPD_INT_LIMIT);
+        out_r = ff_r + (MISSION_SPD_KP * err_r) + s_spd_int_r;
+
+        if (out_r >= 0.0f)
+        {
+            RightMotor(Mission_ClampI16((int32_t)(out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
+        }
+        else
+        {
+            RightMotor_Back(Mission_ClampI16((int32_t)(-out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
+        }
+    }
+}
+
+/* 1. 实线循迹（速度闭环 cm/s）：平滑差速查表 + 轻度陀螺仪阻尼 + 内轮最低 -2.0 cm/s 保护 */
+static void Motion_FollowSolidSpeed(uint8_t track_updated, float base_cms)
+{
+    if (track_updated != 0U || s_speed_ctrl_active == 0U)
+    {
+        int16_t err     = Track_Error;
+        int16_t abs_err = (err < 0) ? (int16_t)(-err) : err;
+        float   left_cms;
+        float   right_cms;
+
+        if (abs_err == 0)
+        {
+            float gz   = (s_imu_online != 0U) ? Mission_GetGyroZ() : 0.0f;
+            float damp = Mission_ClampF(0.06f * gz, -1.8f, 1.8f);
+            left_cms   = base_cms + damp;
+            right_cms  = base_cms - damp;
+        }
+        else
+        {
+            float diff;
+
+            if (abs_err <= 2)
             {
-                if (abs_err <= 2)
-                {
-                    /* 圆弧慢速轻拉回中：330 / 425（明确把车拉回中路 S2） */
-                    inner_pwm = 330;
-                    outer_pwm = (outer_cap < 425) ? outer_cap : 425;
-                }
-                else if (abs_err <= 4)
-                {
-                    /* 圆弧强力回中不加速：内轮停，外轮慢推 435 */
-                    inner_pwm = 0;
-                    outer_pwm = (outer_cap < 435) ? outer_cap : 435;
-                }
-                else
-                {
-                    /* 圆弧紧贴回中：内轮停，外轮按 outer_cap（435~445），绝不反转甩尾 */
-                    inner_pwm = 0;
-                    outer_pwm = outer_cap;
-                }
+                diff = 3.5f;
+            }
+            else if (abs_err <= 4)
+            {
+                diff = 7.0f;
+            }
+            else if (abs_err <= 8)
+            {
+                diff = 11.0f;
             }
             else
             {
-                if (abs_err <= 2)
-                {
-                    /* 直道轻快拉回中路 S2：340 / 435 */
-                    inner_pwm = 340;
-                    outer_pwm = (outer_cap < 435) ? outer_cap : 435;
-                }
-                else if (abs_err <= 4)
-                {
-                    /* 偏 1 格立刻有力拉回中路：0 / 445 */
-                    inner_pwm = 0;
-                    outer_pwm = (outer_cap < 445) ? outer_cap : 445;
-                }
-                else if (abs_err <= 8)
-                {
-                    /* 中弯强回中：0 / 460 */
-                    inner_pwm = 0;
-                    outer_pwm = (outer_cap < 460) ? outer_cap : 460;
-                }
-                else
-                {
-                    /* 大偏角限速回中：0 / 475（不再用 580 高速猛冲） */
-                    inner_pwm = 0;
-                    outer_pwm = (outer_cap < 475) ? outer_cap : 475;
-                }
-            }
-
-            if (kick != 0U && outer_pwm < 440)
-            {
-                outer_pwm = 440;
+                diff = 15.0f;
             }
 
             if (err > 0)
             {
                 /* 线在左侧 -> 左转（左慢右快） */
-                LeftMotor(inner_pwm);
-                RightMotor(outer_pwm);
+                left_cms  = base_cms - diff;
+                right_cms = base_cms + diff;
             }
             else
             {
                 /* 线在右侧 -> 右转（左快右慢） */
-                LeftMotor(outer_pwm);
-                RightMotor(inner_pwm);
+                left_cms  = base_cms + diff;
+                right_cms = base_cms - diff;
+            }
+
+            /* 急弯内轮允许降到 0 或微负 -2.0 cm/s，绝不剧烈反转甩尾 */
+            if (left_cms < -2.0f)
+            {
+                left_cms = -2.0f;
+            }
+            if (right_cms < -2.0f)
+            {
+                right_cms = -2.0f;
             }
         }
+
+        Motion_SetTargetSpeed(left_cms, right_cms);
     }
 }
 
-static void Motion_FollowSolid(uint8_t track_updated)
+/* 2. IMU 航向闭环直行（速度闭环 cm/s，用于空白穿越、路口对齐、直穿路口、丢线保底） */
+static void Motion_DriveHeadingSpeed(float target_yaw, float base_cms)
 {
-    Motion_FollowSolidCap(track_updated, 475);
-}
-
-/* 3. IMU 航向闭环直行（用于空白穿越、直穿路口、防丢线保底；前 80 ms 起步保底 >=440，小偏角 |diff|<=30） */
-static void Motion_DriveHeading(float target_yaw, int16_t base_speed)
-{
-    float   err     = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
-    float   abs_err = Mission_Fabs(err);
-    int16_t diff;
-
-    if ((uint32_t)(HAL_GetTick() - s_state_tick) < MISSION_TRACK_KICK_MS && base_speed < 440)
-    {
-        base_speed = 440;
-    }
-
-    if (abs_err <= 8.0f)
-    {
-        float gz   = (s_imu_online != 0U) ? Mission_GetGyroZ() : 0.0f;
-        float ctrl = (err * MISSION_YAW_HOLD_KP) - (0.25f * gz);
-        diff = Mission_ClampI16((int32_t)ctrl, -30, 30);
-    }
-    else
-    {
-        diff = Mission_ClampI16((int32_t)(err * MISSION_YAW_HOLD_KP),
-                                (int16_t)(-MISSION_YAW_HOLD_MAX_DIFF),
-                                (int16_t)MISSION_YAW_HOLD_MAX_DIFF);
-    }
+    float err  = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
+    float gz   = (s_imu_online != 0U) ? Mission_GetGyroZ() : 0.0f;
+    float diff = Mission_ClampF((0.45f * err) - (0.04f * gz), -8.0f, 8.0f);
 
     /* err > 0 需左转（逆时针） -> 左慢右快 */
-    int16_t left_pwm  = Mission_ClampI16((int32_t)base_speed - (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
-    int16_t right_pwm = Mission_ClampI16((int32_t)base_speed + (int32_t)diff, 0, MISSION_MOTOR_PWM_MAX);
-
-    LeftMotor(left_pwm);
-    RightMotor(right_pwm);
+    Motion_SetTargetSpeed(base_cms - diff, base_cms + diff);
 }
 
-/* 2. 虚线循迹：压黑时用防死区平滑查表（限速 MISSION_ARC_SLOW_OUTER_PWM），白间隙禁止后退，无缝切换 IMU 定航向保持 */
+/* 3. 虚线循迹（速度闭环 cm/s）：全白/丢线无缝切 IMU 定航向直行，压黑走实线循迹 */
 static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
 {
     if (Lost_Flag != 0U || Track_IsAllWhite() != 0U)
     {
-        Motion_DriveHeading(target_yaw, MISSION_SLOW_SPEED);
+        Motion_DriveHeadingSpeed(target_yaw, MISSION_SPEED_ARC_SLOW_CMS);
     }
     else
     {
-        Motion_FollowSolidCap(track_updated, MISSION_ARC_SLOW_OUTER_PWM);
+        Motion_FollowSolidSpeed(track_updated, MISSION_SPEED_ARC_SLOW_CMS);
     }
 }
 
@@ -560,16 +612,19 @@ static uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint3
 {
     uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
 
+    /* 原地转向由 PWM 直接闭环控制，确保速度环不会覆盖输出 */
+    s_speed_ctrl_active = 0U;
+
     if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
     {
-        Motor_Stop();
+        Motion_StopAll();
         return 1U;
     }
 
     /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
     if (MPU6050_IsOnline(60U) == 0U)
     {
-        Motor_Stop();
+        Motion_StopAll();
         return 0U;
     }
 
@@ -581,7 +636,7 @@ static uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint3
     /* 到位锁定：角度进入容差且角速度停稳，连续保持 MISSION_TURN_SETTLE_MS 确认到位 */
     if (abs_err <= MISSION_TURN_TOL_DEG)
     {
-        Motor_Stop();
+        Motion_StopAll();
         if (abs_gz <= MISSION_TURN_STOP_GZ_DPS)
         {
             if (s_turn_settling == 0U)
@@ -607,7 +662,7 @@ static uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint3
     float pd_err = err - (MISSION_TURN_KD * gz);
     if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
     {
-        Motor_Stop();
+        Motion_StopAll();
         return 0U;
     }
 
@@ -670,7 +725,7 @@ static uint8_t Mission_TurnToHeadingWithLineCatch(float target_yaw,
 
         if (s_line_hit_cnt >= MISSION_ALIGN0_CENTER_HITS)
         {
-            Motor_Stop();
+            Motion_StopAll();
             return 1U;
         }
     }
@@ -682,45 +737,27 @@ static uint8_t Mission_TurnToHeadingWithLineCatch(float target_yaw,
     return Motion_TurnToHeading(target_yaw, now);
 }
 
-/* 辅助：实线循迹（带外轮上限）+ 丢线时按给定航向 IMU 保底（不退车） */
-static void Motion_FollowSolidWithFallbackCap(float fallback_yaw,
-                                              uint8_t track_updated,
-                                              int16_t outer_cap)
+/* 辅助：实线循迹（速度闭环）+ 丢线时按给定航向 IMU 保底（不退车） */
+static void Motion_FollowSolidWithFallbackSpeed(float fallback_yaw,
+                                                uint8_t track_updated,
+                                                float base_cms)
 {
     if (Lost_Flag != 0U)
     {
-        Motion_DriveHeading(fallback_yaw, MISSION_SLOW_SPEED);
+        Motion_DriveHeadingSpeed(fallback_yaw, base_cms);
     }
     else
     {
-        Motion_FollowSolidCap(track_updated, outer_cap);
+        Motion_FollowSolidSpeed(track_updated, base_cms);
     }
 }
 
-/* 辅助：实线循迹 + 丢线时按给定航向 IMU 保底（不退车） */
-static void Motion_FollowSolidWithFallback(float fallback_yaw, uint8_t track_updated)
-{
-    if (Lost_Flag != 0U)
-    {
-        Motion_DriveHeading(fallback_yaw, MISSION_SLOW_SPEED);
-    }
-    else
-    {
-        Motion_FollowSolid(track_updated);
-    }
-}
-
-/* 辅助：弯道专用实线循迹（入弧方向锁 + 末端降速 + 丢线前 450 ms 温和单边追线不反转，超时慢速直行寻线） */
+/* 辅助：弯道专用实线循迹（速度闭环：入弧方向锁 + 丢线前 450 ms 温和差速追线，超时平速直行寻线） */
 static void Motion_FollowCurve(uint8_t track_updated,
                                int8_t expected_dir,
                                uint32_t state_elapsed,
-                               int16_t outer_cap)
+                               float base_cms)
 {
-    if (outer_cap < MISSION_ARC_SLOW_OUTER_PWM)
-    {
-        outer_cap = MISSION_ARC_SLOW_OUTER_PWM;
-    }
-
     if (Lost_Flag == 0U)
     {
         if (Track_BlackCount() >= 1U)
@@ -734,13 +771,12 @@ static void Motion_FollowCurve(uint8_t track_updated,
             if ((expected_dir < 0 && Track_Error >= 8) ||
                 (expected_dir > 0 && Track_Error <= -8))
             {
-                LeftMotor(MISSION_ARC_BASE_PWM);
-                RightMotor(MISSION_ARC_BASE_PWM);
+                Motion_SetTargetSpeed(base_cms, base_cms);
                 return;
             }
         }
 
-        Motion_FollowSolidCap(track_updated, outer_cap);
+        Motion_FollowSolidSpeed(track_updated, base_cms);
         return;
     }
 
@@ -754,24 +790,21 @@ static void Motion_FollowCurve(uint8_t track_updated,
 
     if (lost_elapsed <= 450U)
     {
-        /* 前 450 ms：优先按 expected_dir（非 0 时）否则按 LastDirection 温和单边追线（绝不反转甩尾） */
+        /* 前 450 ms：优先按 expected_dir（非 0 时）否则按 LastDirection 温和单边追线 */
         int8_t dir = (expected_dir != 0) ? expected_dir : ((LastDirection >= 0) ? 1 : -1);
         if (dir > 0)
         {
-            LeftMotor(0);
-            RightMotor(outer_cap);
+            Motion_SetTargetSpeed(0.0f, base_cms + 6.0f);
         }
         else
         {
-            LeftMotor(outer_cap);
-            RightMotor(0);
+            Motion_SetTargetSpeed(base_cms + 6.0f, 0.0f);
         }
     }
     else
     {
-        /* 超过 450 ms：慢速直行向前寻线，杜绝原地绕圈 */
-        LeftMotor(MISSION_ARC_BASE_PWM);
-        RightMotor(MISSION_ARC_BASE_PWM);
+        /* 超过 450 ms：平速直行向前寻线，杜绝原地绕圈 */
+        Motion_SetTargetSpeed(base_cms, base_cms);
     }
 }
 
@@ -796,13 +829,17 @@ void Mission_Init(void)
 {
     uint32_t now;
 
-    Motor_Stop();
+    Motion_StopAll();
     Mission_BuzzerSet(0U);
     Mission_LedSet(1U);
 
 #if (MISSION_NO_VISION_MODE == 0U)
     Vision_Init();
 #endif
+
+    Encoder_Init();
+    Motion_ResetSpeedPid();
+    s_state_start_dist_cm = Encoder_GetDistanceCm();
 
     if (MPU6050_Init() == HAL_OK)
     {
@@ -842,16 +879,23 @@ void Mission_Init(void)
 
 void Mission_Step(void)
 {
-    uint32_t now = HAL_GetTick();
-    uint32_t elapsed = (uint32_t)(now - s_state_tick);
+    uint32_t now           = HAL_GetTick();
+    uint32_t elapsed       = (uint32_t)(now - s_state_tick);
     uint8_t  track_updated = 0U;
     uint8_t  track_tick    = 0U;
+    uint8_t  ctrl_10ms     = 0U;
+    float    dist;
 
-    /* 10 ms 固定节拍更新 MPU6050 航向角积分 */
-    if (s_imu_online != 0U && (uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
+    /* 10 ms 固定节拍更新 MPU6050 航向角积分与双轮编码器 */
+    if ((uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
     {
         s_last_imu_tick = now;
-        (void)MPU6050_Update();
+        if (s_imu_online != 0U)
+        {
+            (void)MPU6050_Update();
+        }
+        Encoder_Update();
+        ctrl_10ms = 1U;
     }
 
     /* 1 ms 固定节拍采样五路灰度传感器 */
@@ -862,12 +906,14 @@ void Mission_Step(void)
         track_updated   = Track_Read();
     }
 
+    dist = Mission_StateDistCm();
+
     switch (s_state)
     {
         /* -------------------- 0. 校准完成等待发车 -------------------- */
         case MISSION_INIT_CALIB:
         {
-            Motor_Stop();
+            Motion_StopAll();
             Track_ClearCrossFlag();
             Mission_LedBlink(now, MISSION_CALIB_LED_PERIOD_MS);
 
@@ -891,7 +937,7 @@ void Mission_Step(void)
         {
             uint8_t mark1_hit = 0U;
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_START_TO_MARK1_MIN_CM))
+            if (dist < MISSION_DIST_START_TO_MARK1_MIN_CM)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -902,14 +948,15 @@ void Mission_Step(void)
             }
 
             if (mark1_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_START_TO_MARK1_CM + 20.0f))
+                dist >= (MISSION_DIST_START_TO_MARK1_CM + 20.0f) ||
+                elapsed >= (MISSION_CM_TO_MS(65.0f) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_StartRecog(1U, MISSION_T1_RECOG_D1, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
@@ -944,35 +991,29 @@ void Mission_Step(void)
                 }
             }
 
-            if ((elapsed >= MISSION_CM_TO_MS(8.0f) && s_gap_white_cnt >= MISSION_GAP_WHITE_CONFIRM_MS) ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_MARK1_TO_GAP_CM + 15.0f))
+            if ((dist >= 8.0f && s_gap_white_cnt >= MISSION_GAP_WHITE_CONFIRM_MS) ||
+                dist >= 28.0f ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_MARK1_TO_GAP_CM + 15.0f) * 2U))
             {
                 Mission_EnterState(MISSION_T1_GAP_ALIGN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
         case MISSION_T1_GAP_ALIGN:
         {
             Track_ClearCrossFlag();
+            Motion_DriveHeadingSpeed(0.0f, MISSION_SPEED_ALIGN_CMS);
 
-#if (MISSION_GAP_PIVOT_ALIGN_MS == 0U)
-            Motor_Stop();
-            s_target_yaw = (s_d1 == 2U) ? MISSION_T1_GAP_TURN_DEG : -MISSION_T1_GAP_TURN_DEG;
-            Mission_EnterState(MISSION_T1_TURN_45, now);
-#else
-            Motion_DriveHeading(0.0f, MISSION_SLOW_SPEED);
-
-            if (elapsed >= MISSION_GAP_PIVOT_ALIGN_MS)
+            if (dist >= MISSION_GAP_PIVOT_ALIGN_CM || elapsed >= 1500U)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 s_target_yaw = (s_d1 == 2U) ? MISSION_T1_GAP_TURN_DEG : -MISSION_T1_GAP_TURN_DEG;
                 Mission_EnterState(MISSION_T1_TURN_45, now);
             }
-#endif
             break;
         }
 
@@ -990,9 +1031,9 @@ void Mission_Step(void)
         case MISSION_T1_CROSS_GAP:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
+            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
-            if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
+            if (dist >= MISSION_DIST_GAP_MIN_CM)
             {
                 if (track_tick != 0U)
                 {
@@ -1021,23 +1062,15 @@ void Mission_Step(void)
         case MISSION_T1_GAP_REJOIN_ADVANCE:
         {
             Track_ClearCrossFlag();
+            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
-#if (MISSION_GAP_REJOIN_ADVANCE_MS == 0U)
-            Motor_Stop();
-            Mission_LedSet(0U);
-            s_target_yaw = 0.0f;
-            Mission_EnterState(MISSION_T1_ALIGN_0, now);
-#else
-            Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
-
-            if (elapsed >= MISSION_GAP_REJOIN_ADVANCE_MS)
+            if (dist >= MISSION_GAP_REJOIN_ADVANCE_CM || elapsed >= 1000U)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Mission_LedSet(0U);
                 s_target_yaw = 0.0f;
                 Mission_EnterState(MISSION_T1_ALIGN_0, now);
             }
-#endif
             break;
         }
 
@@ -1067,7 +1100,7 @@ void Mission_Step(void)
 
                 if (s_line_hit_cnt >= MISSION_ALIGN0_CENTER_HITS)
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     MPU6050_ResetYaw(0.0f);
                     Track_ResetState();
                     PID_Reset();
@@ -1094,19 +1127,19 @@ void Mission_Step(void)
         {
             float   yaw          = Mission_GetYaw();
             int8_t  expected_dir = (s_d1 == 2U) ? -1 : 1;
-            uint8_t in_arc       = (elapsed >= MISSION_CM_TO_MS(25.0f) ||
+            uint8_t in_arc       = (dist >= 25.0f ||
                                     (s_d1 == 2U && yaw <= -8.0f) ||
                                     (s_d1 == 3U && yaw >= 8.0f)) ? 1U : 0U;
-            int16_t straight_cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                                   ? MISSION_ARC_SLOW_OUTER_PWM : 580;
-            int16_t outer_cap    = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
-                                   ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
+            float   straight_spd = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                                   ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
+            float   arc_spd      = (Mission_Fabs(yaw) >= MISSION_ARC_SLOW_YAW_DEG)
+                                   ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
 
 #if (MISSION_STOP_AFTER_TASK1 != 0U)
             Track_ClearCrossFlag();
-            if (elapsed >= MISSION_CM_TO_MS(35.0f))
+            if (dist >= 35.0f || elapsed >= (MISSION_CM_TO_MS(35.0f) * 3U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 s_led_tick = now;
                 Mission_LedSet(1U);
                 Mission_EnterState(MISSION_FINISH, now);
@@ -1156,7 +1189,8 @@ void Mission_Step(void)
 
             if (t_hit != 0U ||
                 force_merge != 0U ||
-                elapsed >= MISSION_CM_TO_MS(110.0f))
+                dist >= 110.0f ||
+                elapsed >= (MISSION_CM_TO_MS(110.0f) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
@@ -1167,12 +1201,12 @@ void Mission_Step(void)
             if (in_arc == 0U)
             {
                 /* 40 cm 水平短直线段：对称无偏循迹，瞬间丢线按 0° IMU 保直，不启用方向锁 */
-                Motion_FollowSolidWithFallbackCap(0.0f, track_updated, straight_cap);
+                Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, straight_spd);
             }
             else
             {
                 /* 已真正进入 R30 圆弧：启用顺弧追线，传 MISSION_ARC_LOCK_MS 避免弧中段误屏蔽 */
-                Motion_FollowCurve(track_updated, expected_dir, MISSION_ARC_LOCK_MS, outer_cap);
+                Motion_FollowCurve(track_updated, expected_dir, MISSION_ARC_LOCK_MS, arc_spd);
             }
             break;
         }
@@ -1188,7 +1222,7 @@ void Mission_Step(void)
             if (s_merge_phase == 0U)
             {
                 /* 子阶段 0：短刹车消惯性（60 ms） */
-                Motor_Stop();
+                Motion_StopAll();
                 if (elapsed >= MISSION_MERGE_BRAKE_MS)
                 {
                     s_merge_phase_tick = now;
@@ -1205,12 +1239,13 @@ void Mission_Step(void)
             }
             else if (s_merge_phase == 1U)
             {
-                /* 子阶段 1：未压线单侧前进绕弯找主线 */
+                /* 子阶段 1：未压线单侧前进绕弯找主线（直接 PWM，关闭速度环） */
+                s_speed_ctrl_active = 0U;
                 if (black_cnt >= 1U ||
                     abs_yaw <= 20.0f ||
                     (uint32_t)(now - s_merge_phase_tick) >= 1200U)
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     Motion_ResetTurn(now);
                     s_merge_phase      = 2U;
                     s_merge_phase_tick = now;
@@ -1231,7 +1266,7 @@ void Mission_Step(void)
                 /* 子阶段 2：带 GZ 阻尼 PD 精确回正 0° */
                 if (Motion_TurnToHeadingCore(0.0f, MISSION_MERGE_TURN_PWM, now) != 0U)
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     Track_ResetState();
                     PID_Reset();
                     Mission_EnterState(MISSION_T2_TO_MARK2, now);
@@ -1245,15 +1280,10 @@ void Mission_Step(void)
         {
             float   yaw_err   = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
             uint8_t mark2_hit = 0U;
-            int16_t cap       = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                                ? MISSION_ARC_SLOW_OUTER_PWM : 580;
-#if (MISSION_START_AT_TASK2 != 0U)
-            uint32_t mark2_min_ms = MISSION_CM_TO_MS(5.0f);
-#else
-            uint32_t mark2_min_ms = MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MIN_CM);
-#endif
+            float   spd       = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                                ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
-            if (elapsed < mark2_min_ms ||
+            if (dist < 3.0f ||
                 yaw_err > MISSION_MARK2_YAW_GATE_DEG)
             {
                 Track_ClearCrossFlag();
@@ -1265,14 +1295,15 @@ void Mission_Step(void)
             }
 
             if (mark2_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MAX_CM))
+                dist >= MISSION_DIST_REJOIN_TO_MARK2_MAX_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_REJOIN_TO_MARK2_MAX_CM) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_StartRecog(2U, MISSION_T2_RECOG_D2, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackCap(0.0f, track_updated, cap);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, spd);
             break;
         }
 
@@ -1294,8 +1325,7 @@ void Mission_Step(void)
 
             Mission_UpdateCrossRearm(track_tick);
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM * 0.30f) ||
-                s_cross_rearmed == 0U)
+            if (dist < 10.0f || s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1306,25 +1336,26 @@ void Mission_Step(void)
             }
 
             if (cross_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM + 20.0f))
+                dist >= 50.0f ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_MARK2_TO_CROSS_CM + 20.0f) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T2_CROSS_ALIGN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
         case MISSION_T2_CROSS_ALIGN:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeading(0.0f, MISSION_BASE_SPEED);
+            Motion_DriveHeadingSpeed(0.0f, MISSION_SPEED_ALIGN_CMS);
 
-            if (elapsed >= MISSION_PIVOT_ALIGN_MS)
+            if (dist >= MISSION_PIVOT_ALIGN_CM || elapsed >= 1500U)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 s_target_yaw = (s_d2 == 4U) ? 90.0f : -90.0f;
                 Mission_EnterState(MISSION_T2_TURN_BRANCH, now);
             }
@@ -1350,7 +1381,7 @@ void Mission_Step(void)
         {
             uint8_t vertex_hit = 0U;
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM * 0.60f))
+            if (dist < 14.0f)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1361,16 +1392,17 @@ void Mission_Step(void)
             }
 
             if (vertex_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM))
+                dist >= 26.0f ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 10.0f) * 2U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Track_ClearCrossFlag();
                 s_pent_edge = 0U;
                 Mission_EnterState(MISSION_T2_PENT_TURN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(s_target_yaw, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(s_target_yaw, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
@@ -1396,17 +1428,20 @@ void Mission_Step(void)
         {
             const float *pent_table = (s_d2 == 4U) ? kPentYawCCW : kPentYawCW;
             float edge_yaw = pent_table[s_pent_edge];
-            int16_t cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                          ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+            float spd      = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                             ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
             if (s_pent_align_active != 0U)
             {
-                Track_ClearCrossFlag();
-                Motion_DriveHeading(edge_yaw, MISSION_SLOW_SPEED);
+                float align_dist = Encoder_GetDistanceCm() - s_pent_corner_dist_cm;
 
-                if ((uint32_t)(now - s_pent_corner_tick) >= MISSION_PENT_CORNER_ALIGN_MS)
+                Track_ClearCrossFlag();
+                Motion_DriveHeadingSpeed(edge_yaw, MISSION_SPEED_ALIGN_CMS);
+
+                if (align_dist >= MISSION_PENT_CORNER_ALIGN_CM ||
+                    (uint32_t)(now - s_pent_corner_tick) >= 1200U)
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     s_pent_align_active = 0U;
                     s_pent_edge++;
                     if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
@@ -1422,7 +1457,7 @@ void Mission_Step(void)
                 break;
             }
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM * 0.55f))
+            if (dist < 24.0f)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt   = 0U;
@@ -1451,7 +1486,8 @@ void Mission_Step(void)
                 {
                     Track_ClearCrossFlag();
                     if (s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f))
+                        dist >= 44.0f ||
+                        elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
                     {
                         corner_hit = 1U;
                     }
@@ -1461,7 +1497,8 @@ void Mission_Step(void)
                     uint8_t t_hit = Mission_CheckCrossBar(track_tick);
                     if (t_hit != 0U ||
                         s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f))
+                        dist >= 44.0f ||
+                        elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
                     {
                         corner_hit = 1U;
                     }
@@ -1470,14 +1507,15 @@ void Mission_Step(void)
                 if (corner_hit != 0U)
                 {
                     Track_ClearCrossFlag();
-                    s_pent_align_active = 1U;
-                    s_pent_corner_tick  = now;
-                    Motion_DriveHeading(edge_yaw, MISSION_SLOW_SPEED);
+                    s_pent_align_active   = 1U;
+                    s_pent_corner_tick    = now;
+                    s_pent_corner_dist_cm = Encoder_GetDistanceCm();
+                    Motion_DriveHeadingSpeed(edge_yaw, MISSION_SPEED_ALIGN_CMS);
                     break;
                 }
             }
 
-            Motion_FollowSolidWithFallbackCap(edge_yaw, track_updated, cap);
+            Motion_FollowSolidWithFallbackSpeed(edge_yaw, track_updated, spd);
             break;
         }
 
@@ -1502,8 +1540,7 @@ void Mission_Step(void)
 
             Mission_UpdateCrossRearm(track_tick);
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM * 0.60f) ||
-                s_cross_rearmed == 0U)
+            if (dist < 14.0f || s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1514,25 +1551,26 @@ void Mission_Step(void)
             }
 
             if (cross_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 12.0f))
+                dist >= 34.0f ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 12.0f) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T2_BACK_ALIGN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(s_target_yaw, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(s_target_yaw, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
         case MISSION_T2_BACK_ALIGN:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeading(s_target_yaw, MISSION_BASE_SPEED);
+            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
-            if (elapsed >= MISSION_PIVOT_ALIGN_MS)
+            if (dist >= MISSION_PIVOT_ALIGN_CM || elapsed >= 1500U)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 s_target_yaw = 0.0f;
                 Mission_EnterState(MISSION_T2_TURN_MAIN, now);
             }
@@ -1558,27 +1596,27 @@ void Mission_Step(void)
         /* -------------------- 任务 3 & 4：3 号识别 + 圆环选点 + 虚线穿 O -------------------- */
         case MISSION_T3_TO_MARK3:
         {
-            int16_t cap = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                          ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+            float spd = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                        ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 #if (MISSION_STOP_AFTER_TASK2 != 0U)
             Track_ClearCrossFlag();
-            if (elapsed >= MISSION_CM_TO_MS(25.0f))
+            if (dist >= 25.0f || elapsed >= (MISSION_CM_TO_MS(25.0f) * 3U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 s_led_tick = now;
                 Mission_LedSet(1U);
                 Mission_EnterState(MISSION_FINISH, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackCap(0.0f, track_updated, cap);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, spd);
             break;
 #else
             uint8_t mark3_hit = 0U;
 
             Mission_UpdateCrossRearm(track_tick);
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM * 0.65f) ||
+            if (dist < (MISSION_DIST_CROSS_TO_MARK3_CM * 0.65f) ||
                 s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();
@@ -1590,14 +1628,15 @@ void Mission_Step(void)
             }
 
             if (mark3_hit != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM + 25.0f))
+                dist >= (MISSION_DIST_CROSS_TO_MARK3_CM + 25.0f) ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_CROSS_TO_MARK3_CM + 25.0f) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_StartRecog(3U, MISSION_T3_RECOG_D3, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackCap(0.0f, track_updated, cap);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, spd);
             break;
 #endif
         }
@@ -1617,21 +1656,22 @@ void Mission_Step(void)
 
         case MISSION_T3_TO_RING_ENTRY:
         {
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_MARK3_TO_RING_CM * 0.55f))
+            if (dist < (MISSION_DIST_MARK3_TO_RING_CM * 0.55f))
             {
                 Track_ClearCrossFlag();
             }
 
             if (Track_CrossFlag != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_MARK3_TO_RING_CM + 12.0f))
+                dist >= (MISSION_DIST_MARK3_TO_RING_CM + 12.0f) ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_MARK3_TO_RING_CM + 12.0f) * 2U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T3_RING_ENTRY_TURN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(0.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
@@ -1653,28 +1693,30 @@ void Mission_Step(void)
         case MISSION_T3_RING_ARC:
         {
             const RingForwardPlan_t *plan = Mission_GetRingForwardPlan(s_d3);
-            uint32_t min_ms = MISSION_CM_TO_MS(plan->arc_len_cm * 0.50f);
-            uint32_t max_ms = MISSION_CM_TO_MS(plan->arc_len_cm * 1.45f);
+            float    min_cm       = plan->arc_len_cm * 0.50f;
+            float    max_cm       = plan->arc_len_cm * 1.45f;
+            uint32_t max_ms       = MISSION_CM_TO_MS(max_cm) * 2U;
             int8_t   expected_dir = (plan->arc_delta_deg < 0.0f) ? -1 : 1;
             float    delta_yaw    = Mission_GetYaw() - s_arc_start_yaw;
             float    remain_deg   = (plan->arc_delta_deg < 0.0f)
                                     ? (delta_yaw - plan->arc_delta_deg)
                                     : (plan->arc_delta_deg - delta_yaw);
-            int16_t  outer_cap    = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
-                                    ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
+            float    arc_spd      = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
+                                    ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
 
             /* 沿圆环行驶途经 6/7 分支时直接忽略横向交叉标志 */
             Track_ClearCrossFlag();
 
-            if ((elapsed >= min_ms && Mission_IsArcAngleReached(plan->arc_delta_deg) != 0U) ||
+            if ((dist >= min_cm && Mission_IsArcAngleReached(plan->arc_delta_deg) != 0U) ||
+                dist >= max_cm ||
                 elapsed >= max_ms)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Mission_EnterState(MISSION_T4_TURN_DIAG, now);
                 break;
             }
 
-            Motion_FollowCurve(track_updated, expected_dir, elapsed, outer_cap);
+            Motion_FollowCurve(track_updated, expected_dir, elapsed, arc_spd);
             break;
         }
 
@@ -1696,15 +1738,16 @@ void Mission_Step(void)
         {
             const RingForwardPlan_t *plan = Mission_GetRingForwardPlan(s_d3);
 
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_RING_DIAG_CM * 0.78f))
+            if (dist < (MISSION_DIST_RING_DIAG_CM * 0.78f))
             {
                 Track_ClearCrossFlag();
             }
 
             if (Track_CrossFlag != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_RING_DIAG_CM))
+                dist >= MISSION_DIST_RING_DIAG_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_RING_DIAG_CM) * 2U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Track_ClearCrossFlag();
                 s_exit_node = plan->exit_node;
                 Mission_EnterState(MISSION_T5_TURN_RETURN_ARC, now);
@@ -1734,27 +1777,29 @@ void Mission_Step(void)
         case MISSION_T5_RETURN_ARC:
         {
             const RingReturnPlan_t *ret_plan = Mission_GetRingReturnPlan(s_exit_node);
-            uint32_t min_ms = MISSION_CM_TO_MS(ret_plan->arc_len_cm * 0.50f);
-            uint32_t max_ms = MISSION_CM_TO_MS(ret_plan->arc_len_cm * 1.45f);
+            float    min_cm       = ret_plan->arc_len_cm * 0.50f;
+            float    max_cm       = ret_plan->arc_len_cm * 1.45f;
+            uint32_t max_ms       = MISSION_CM_TO_MS(max_cm) * 2U;
             int8_t   expected_dir = (ret_plan->arc_delta_deg < 0.0f) ? -1 : 1;
             float    delta_yaw    = Mission_GetYaw() - s_arc_start_yaw;
             float    remain_deg   = (ret_plan->arc_delta_deg < 0.0f)
                                     ? (delta_yaw - ret_plan->arc_delta_deg)
                                     : (ret_plan->arc_delta_deg - delta_yaw);
-            int16_t  outer_cap    = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
-                                    ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
+            float    arc_spd      = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
+                                    ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
 
             Track_ClearCrossFlag();
 
-            if ((elapsed >= min_ms && Mission_IsArcAngleReached(ret_plan->arc_delta_deg) != 0U) ||
+            if ((dist >= min_cm && Mission_IsArcAngleReached(ret_plan->arc_delta_deg) != 0U) ||
+                dist >= max_cm ||
                 elapsed >= max_ms)
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Mission_EnterState(MISSION_T5_TURN_MAIN_180, now);
                 break;
             }
 
-            Motion_FollowCurve(track_updated, expected_dir, elapsed, outer_cap);
+            Motion_FollowCurve(track_updated, expected_dir, elapsed, arc_spd);
             break;
         }
 
@@ -1776,29 +1821,31 @@ void Mission_Step(void)
 
         case MISSION_T5_MAIN_TO_CROSS:
         {
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_RETURN_MAIN_CM * 0.65f))
+            if (dist < (MISSION_DIST_RETURN_MAIN_CM * 0.65f))
             {
                 Track_ClearCrossFlag();
             }
 
             if (Track_CrossFlag != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_RETURN_MAIN_CM))
+                dist >= MISSION_DIST_RETURN_MAIN_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_RETURN_MAIN_CM) * 2U))
             {
                 Track_ClearCrossFlag();
                 Mission_EnterState(MISSION_T5_PASS_CROSS, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallback(180.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(180.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
         case MISSION_T5_PASS_CROSS:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeading(180.0f, MISSION_BASE_SPEED);
+            Motion_DriveHeadingSpeed(180.0f, MISSION_SPEED_STRAIGHT_CMS);
 
-            if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_PASS_CROSS_CM))
+            if (dist >= MISSION_DIST_PASS_CROSS_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PASS_CROSS_CM) * 3U))
             {
                 Track_ResetState();
                 PID_Reset();
@@ -1813,12 +1860,12 @@ void Mission_Step(void)
             {
                 /* 子阶段 0：沿主路 180° 循迹至 R30 分路 T 字口（门控 35 cm + 窄线重武装） */
                 uint8_t t_hit = 0U;
-                int16_t cap   = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                                ? MISSION_ARC_SLOW_OUTER_PWM : 580;
+                float   spd   = (elapsed < MISSION_SOFT_TAKEOVER_MS)
+                                ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
                 Mission_UpdateCrossRearm(track_tick);
 
-                if (elapsed < MISSION_CM_TO_MS(35.0f) || s_cross_rearmed == 0U)
+                if (dist < 35.0f || s_cross_rearmed == 0U)
                 {
                     Track_ClearCrossFlag();
                     s_bar_hit_cnt = 0U;
@@ -1828,33 +1875,36 @@ void Mission_Step(void)
                     t_hit = Mission_CheckCrossBar(track_tick);
                 }
 
-                if (t_hit != 0U || elapsed >= MISSION_CM_TO_MS(85.0f))
+                if (t_hit != 0U ||
+                    dist >= 85.0f ||
+                    elapsed >= (MISSION_CM_TO_MS(85.0f) * 2U))
                 {
                     Track_ClearCrossFlag();
-                    s_ret_subphase = 1U;
-                    s_ret_sub_tick = now;
-                    Motion_DriveHeading(180.0f, MISSION_SLOW_SPEED);
+                    s_ret_subphase    = 1U;
+                    s_ret_sub_tick    = now;
+                    s_ret_sub_dist_cm = Encoder_GetDistanceCm();
+                    Motion_DriveHeadingSpeed(180.0f, MISSION_SPEED_ALIGN_CMS);
                     break;
                 }
 
-                Motion_FollowSolidWithFallbackCap(180.0f, track_updated, cap);
+                Motion_FollowSolidWithFallbackSpeed(180.0f, track_updated, spd);
             }
             else if (s_ret_subphase == 1U)
             {
                 /* 子阶段 1：T 字口短前移对齐转弯圆心 */
                 Track_ClearCrossFlag();
 #if (MISSION_ARC_MERGE_ALIGN_MS == 0U)
-                Motor_Stop();
+                Motion_StopAll();
                 s_ret_subphase = 2U;
                 s_ret_sub_tick = now;
                 s_line_hit_cnt = 0U;
                 Motion_ResetTurn(now);
 #else
-                Motion_DriveHeading(180.0f, MISSION_SLOW_SPEED);
+                Motion_DriveHeadingSpeed(180.0f, MISSION_SPEED_ALIGN_CMS);
 
                 if ((uint32_t)(now - s_ret_sub_tick) >= MISSION_ARC_MERGE_ALIGN_MS)
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     s_ret_subphase = 2U;
                     s_ret_sub_tick = now;
                     s_line_hit_cnt = 0U;
@@ -1875,23 +1925,25 @@ void Mission_Step(void)
                 {
                     Track_ResetState();
                     PID_Reset();
-                    s_gap_white_cnt = 0U;
-                    s_ret_subphase  = 3U;
-                    s_ret_sub_tick  = now;
+                    s_gap_white_cnt   = 0U;
+                    s_ret_subphase    = 3U;
+                    s_ret_sub_tick    = now;
+                    s_ret_sub_dist_cm = Encoder_GetDistanceCm();
                 }
             }
             else
             {
                 /* 子阶段 3：沿 R30 圆弧 + 40 cm 水平段循迹至 2/3 断线端（连续 35 ms 全白） */
                 uint32_t arc_elapsed  = (uint32_t)(now - s_ret_sub_tick);
+                float    arc_dist     = Encoder_GetDistanceCm() - s_ret_sub_dist_cm;
                 int8_t   expected_dir = (MISSION_RETURN_SIDE == 2U) ? 1 : -1;
                 float    rem_180      = Mission_Fabs(MPU6050_AngleDiff(180.0f, Mission_GetYawWrapped()));
-                int16_t  outer_cap    = (rem_180 <= (90.0f - MISSION_ARC_SLOW_YAW_DEG))
-                                        ? MISSION_ARC_SLOW_OUTER_PWM : MISSION_ARC_CRUISE_OUTER_PWM;
+                float    arc_spd      = (rem_180 <= (90.0f - MISSION_ARC_SLOW_YAW_DEG))
+                                        ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
 
                 Track_ClearCrossFlag();
 
-                if (arc_elapsed < MISSION_CM_TO_MS(65.0f))
+                if (arc_dist < 65.0f)
                 {
                     s_gap_white_cnt = 0U;
                 }
@@ -1910,17 +1962,17 @@ void Mission_Step(void)
                     }
                 }
 
-                if ((arc_elapsed >= MISSION_CM_TO_MS(65.0f) &&
-                     s_gap_white_cnt >= MISSION_GAP_WHITE_CONFIRM_MS) ||
-                    arc_elapsed >= MISSION_CM_TO_MS(130.0f))
+                if ((arc_dist >= 65.0f && s_gap_white_cnt >= MISSION_GAP_WHITE_CONFIRM_MS) ||
+                    arc_dist >= 130.0f ||
+                    arc_elapsed >= (MISSION_CM_TO_MS(130.0f) * 2U))
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     s_target_yaw = (MISSION_RETURN_SIDE == 2U) ? -135.0f : 135.0f;
                     Mission_EnterState(MISSION_T5_TURN_GAP_135, now);
                     break;
                 }
 
-                Motion_FollowCurve(track_updated, expected_dir, arc_elapsed, outer_cap);
+                Motion_FollowCurve(track_updated, expected_dir, arc_elapsed, arc_spd);
             }
             break;
         }
@@ -1939,9 +1991,9 @@ void Mission_Step(void)
         case MISSION_T5_CROSS_GAP_BACK:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeading(s_target_yaw, MISSION_SLOW_SPEED);
+            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
-            if (elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MIN_CM))
+            if (dist >= MISSION_DIST_GAP_MIN_CM)
             {
                 if (track_tick != 0U)
                 {
@@ -1959,9 +2011,10 @@ void Mission_Step(void)
                 }
 
                 if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||
-                    elapsed >= MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM))
+                    dist >= MISSION_DIST_GAP_MAX_CM ||
+                    elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_GAP_MAX_CM) * 2U))
                 {
-                    Motor_Stop();
+                    Motion_StopAll();
                     Mission_EnterState(MISSION_T5_ALIGN_180, now);
                 }
             }
@@ -1982,15 +2035,16 @@ void Mission_Step(void)
 
         case MISSION_T5_TO_START:
         {
-            if (elapsed < MISSION_CM_TO_MS(MISSION_DIST_START_SEG_CM * 0.70f))
+            if (dist < (MISSION_DIST_START_SEG_CM * 0.70f))
             {
                 Track_ClearCrossFlag();
             }
 
             if (Track_CrossFlag != 0U ||
-                elapsed >= MISSION_CM_TO_MS(MISSION_DIST_START_SEG_CM))
+                dist >= MISSION_DIST_START_SEG_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_START_SEG_CM) * 2U))
             {
-                Motor_Stop();
+                Motion_StopAll();
                 Track_ClearCrossFlag();
                 Mission_BuzzerSet(1U);
                 s_led_tick = now;
@@ -1999,7 +2053,7 @@ void Mission_Step(void)
                 break;
             }
 
-            Motion_FollowSolidWithFallback(180.0f, track_updated);
+            Motion_FollowSolidWithFallbackSpeed(180.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
             break;
         }
 
@@ -2007,10 +2061,16 @@ void Mission_Step(void)
         case MISSION_FINISH:
         default:
         {
-            Motor_Stop();
+            Motion_StopAll();
             Mission_LedBlink(now, MISSION_LED_FINISH_PERIOD_MS);
             break;
         }
+    }
+
+    /* 状态机更新完目标速度或停机标志后，在同一 10 ms 节拍立即执行双轮速度闭环输出 */
+    if (ctrl_10ms != 0U)
+    {
+        Motion_RunSpeedLoop10ms();
     }
 }
 
