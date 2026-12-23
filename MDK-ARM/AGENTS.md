@@ -1,22 +1,15 @@
-# MDK-ARM — Keil 工程与构建产物
+# MDK-ARM — Keil 工程（历史遗留，未同步）
 
-这个目录是 Keil 工程的所在地，**不是改代码的地方**。代码在 `../Core`，构建在根目录用 CMake 完成（见根 `AGENTS.md`）。
+只放 Keil 工程，不是改代码处；实际构建/验证走根 CMake（见根 `AGENTS.md`）。
 
-## 文件分工
+| 文件 | 作用 |
+|---|---|
+| `chaox.uvprojx` | 工程与源文件列表；入库，改列表用 Keil GUI，不手改 XML |
+| `chaox.uvoptx` | 调试器与目标选项；入库 |
+| `startup_stm32g474xx.s` | Keil 语法启动文件；GCC 用仓库根同名文件，两者不可互替 |
+| `stm32g474xx_flash.sct` | Keil 分散加载；CMake 用根 `STM32G474XX_FLASH.ld` |
 
-| 文件 | 作用 | 处理方式 |
-|---|---|---|
-| `chaox.uvprojx` | Keil 工程（源文件列表、目标配置） | 入库；不要手改 XML，改文件列表在 Keil GUI 里操作 |
-| `chaox.uvoptx` | 调试器与目标选项 | 入库；同上 |
-| `chaox.uvguix.admin` | 窗口布局，本机私有 | 已忽略 |
-| `startup_stm32g474xx.s` | Keil/ARMCC 语法的启动文件 | 入库；GCC 用的是根目录那份，两者互不替代 |
-| `stm32g474xx_flash.sct` | Keil 分散加载描述 | 入库；CMake 用根目录的 `STM32G474XX_FLASH.ld` |
-| `chaox/` | 编译输出（`.o` / `.axf` / `.map` / `.hex`） | 已忽略，可整个删掉 |
-| `DebugConfig/`、`RTE/` | Keil 调试与运行时环境生成物 | 已忽略 |
-| `EventRecorderStub.scvd`、`*.lst` | 工具生成物 | 已忽略 |
-
-## 规则
-
-- 新增或删除源文件时，**两边都要登记**：根 `CMakeLists.txt`（实际用于构建和验证）与 `chaox.uvprojx`（保留可用的 Keil 工程）。只改一边会让另一个构建系统缺文件而不报错。
-- 需要清场时直接删 `chaox/` 整个目录，它只是产物；不要为了"干净"去删 `*.uvprojx` / `*.sct`。
-- **不要从产物反推源码存在**：`chaox/` 里有 `hc_sr04.o` / `hc_sr04.crf`，但 `hc_sr04.c` 早已删除。判断模块是否还在，看 `Core/Src` 与 `CMakeLists.txt`。
+- `chaox.uvprojx` 仍停在旧版本，缺 `i2c.c`、`usart.c`、`mission.c`、`vision_uart.c`、`mpu6050.c`、`sysmem.c`、`syscalls.c` 以及 HAL 的 i2c/uart 驱动，**本分支不能直接用 Keil 构建**；需在 Keil GUI 补齐后才谈可用，不要当可验证通道。
+- 增删源文件两边都登记：根 `CMakeLists.txt`（或 `cmake/stm32cubemx/CMakeLists.txt`）与 `chaox.uvprojx`；只改一边会让另一构建系统静默缺文件。
+- 仅删产物：`chaox/`、`DebugConfig/`、`RTE/`、`*.uvguix.*`、`*.lst`、`*.scvd` 等已忽略；不要删工程、启动和分散加载文件。
+- 不要从产物反推源码存在；以 `Core/Src` 与 CMake 列表为准。

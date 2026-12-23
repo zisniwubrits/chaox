@@ -1,38 +1,32 @@
 # Core — 应用层总览
 
-`Core/` 是本项目唯一会手写代码的地方：CubeMX 生成的外设初始化 + 你自己写的运动控制。构建命令见根 `AGENTS.md`。
+构建与硬约束见根 `AGENTS.md`。
 
-## 模块划分
+## 模块分工
 
-| 文件 | 职责 | 是否 CubeMX 生成 |
-|---|---|---|
-| `Src/main.c` | 主循环、模式状态机、HC-SR04 回响解析 | 是（含大量用户代码） |
-| `Src/gpio.c` / `Src/tim.c` | GPIO 与 TIM1/TIM2/TIM15 初始化 | 是，只改 USER CODE 区 |
-| `Src/stm32g4xx_it.c` | 中断入口 | 是，只改 USER CODE 区 |
-| `Src/stm32g4xx_hal_msp.c` | 外设底层引脚/时钟 | 是，只改 USER CODE 区 |
-| `Src/system_stm32g4xx.c` | 系统时钟变量 | 是，只改 USER CODE 区 |
-| `Src/motor.c` | 左右轮 PWM 与方向控制 | 否，手写 |
-| `Src/track.c` | 五路灰度采样、滤波、误差计算 | 否，手写 |
-| `Src/PID.c` | 循迹 PID | 否，手写 |
-| `Src/sysmem.c` / `Src/syscalls.c` | GCC/newlib 的 `_sbrk` 与系统调用桩 | 是，勿删（链接需要） |
-| `Inc/*` | 头文件 | 见 `Inc/AGENTS.md` |
+- `Src/main.c`：初始化与入口调度；顶部宏按 `TRACK_SMOKE > IMU_SMOKE > MISSION > 旧 CarMode` 选择：当前 `CHAOX_TRACK_SMOKE_TEST=1u` → `Mission_TrackSmokeTest_Init/Step()`；`CHAOX_IMU_SMOKE_TEST=1` → `Mission_ImuSmokeTest_Init/Step()`；`CHAOX_MISSION_ENABLE=1u` → `Mission_Init()/Mission_Step()`；三者都不成立才编译旧五路循迹/路口状态机（回退）。
+- `Src/mission.c` + `Inc/mission.h` / `mission_config.h`：赛题任务状态机、非阻塞运动原语及 IMU/循迹冒烟测试；速度、航向、几何、超时等可调参数集中在 `mission_config.h`。
+- `Src/vision_uart.c`：USART3 视觉协议；`Src/mpu6050.c`：I2C4 驱动、零偏校准、航向积分。
+- `Src/motor.c` / `track.c` / `PID.c`：手写执行器、灰度与 PID；mission 用灰度与电机但调参走 `mission_config.h`，`PID.c` 只服务旧回退。
+- CubeMX 生成：`gpio.c`、`tim.c`、`usart.c`、`i2c.c`、`stm32g4xx_it.c`、`stm32g4xx_hal_msp.c`、`system_stm32g4xx.c`、`sysmem.c`、`syscalls.c`；后两者链接需要，勿删。
 
 ## 硬件映射（既定事实，改动先问人）
 
-- **左轮**：TIM1_CH1 = PE9，TIM1_CH3 = PE13；方向脚 PE11、PE14。TIM1 预分频 169、周期 999 → PWM 1 kHz。
-- **右轮**：TIM2_CH2 = PA1，TIM2_CH3 = PB10；方向脚 PA5、PB11。TIM2 参数同上。
-- **五路灰度**：左→右 `S0..S4 = PD3 / PD0 / PD1 / PD2 / PD4`（S1–S3 不按引脚号顺序，`PD3`/`PD4` 为 `GPIO_Input` + `GPIO_PULLUP`）；极性 = 检测到黑线为**高电平**（模块指示灯亮 = 白底），取反收在 `track.c` 内部。
-- **HC-SR04**：TRIG = PB15（主循环每 20 ms 拉高约 15 µs），回响 = PB14 → TIM15_CH1 上升沿 / CH2 下降沿输入捕获。
-- **按键**：PE1，低电平按下，下降沿切换循迹/跟随；但整段被 `#if CHAOX_KEY_ENABLE` 屏蔽（当前 `0`）——PE1 悬空，随机电平会被当成按下并切进 `MODE_FOLLOW`、刹死整车。**当前无任何路径进 `MODE_FOLLOW`**，板上也未装按键（PE1–PE4 均空，PE1 实测悬空低）。
-- **LED**：PA12。有效用途是**十字路口停车/直行对齐/转向期间常亮**（转向确认失败时保持常亮）；`Car_Control_NonBlocking()` 里 10–15 cm 点亮属死代码（该函数无人调用）。
-- **时钟**：HSI 16 MHz → PLL（M=4, N=85, R=2）→ 170 MHz。
+- 时钟：HSI 16MHz → PLL（M=4,N=85,R=2）→ 170MHz。
+- 左轮 TIM1_CH1=PE9、CH3=PE13，方向 PE11/PE14；右轮 TIM2_CH2=PA1、CH3=PB10，方向 PA5/PB11；两定时器预分频 169、周期 999。
+- 五路灰度：左→右 S0..S4 = PD3/PD0/PD1/PD2/PD4，五路均为输入上拉；黑线输出高、白底低（模块灯亮=白），取反只在 `track.c`。
+- HC-SR04：TRIG=PB15、回响=PB14→TIM15 输入捕获；宏 `CHAOX_ULTRASONIC_ENABLE=0`，均不启用，仅保留硬件映射。
+- 按键：PE1 低电平按下；`CHAOX_KEY_ENABLE=0` 屏蔽，无按键，旧 `MODE_FOLLOW` 不可达。
+- LED：PA12；mission 上电校准快闪、识别停车常亮、任务完成规律闪；旧路口流程停车/转向/失败指示；诊断模式实时反映瞬时压黑。
+- 视觉：USART3 PD8(TX)/PD9(RX)，AF7，115200 8N1，中断接收（优先级 2）；诊断日志也用 `huart3`。
+- IMU：I2C4 SCL=PC6、SDA=PC7，AF8 开漏上拉；`MPU6050_Init()` 把 `hi2c4` 重配为 100kHz Standard Mode 并启用数字滤波。
+- 蜂鸣器：PC4 预留，`MISSION_BUZZER_ENABLE=0` 未启用。
 
-## 模式状态机
+## 编译层级与参数归属
 
-`CarMode_t`：`MODE_TRACK_FORWARD`(0) → `MODE_TURN_AROUND`(1) / `MODE_LOST_BACK`(2) / `MODE_STOP`(3)，`MODE_FOLLOW`(4) 因按键屏蔽**已不可达**；路口新增 `MODE_JUNCTION_STOP`(5) / `MODE_JUNCTION_TURN`(6) / `MODE_JUNCTION_FAILED`(7) / `MODE_JUNCTION_ADVANCE`(8)。`MODE_TRACK_FORWARD` 在 `Track_Read()` 后判 `Track_CrossFlag`（≥3 路稳定黑连续 3 帧，十字/单侧 T，且 `CHAOX_CROSS_STOP=1`）⇒ 停车约 450 ms（LED 亮）→ 直行对齐约 300 ms（`CHAOX_JUNCTION_ADVANCE_MS`，先把靠后的旋转轴心送到路口中心）→ 原地旋转（持续转，名义 900 ms 只用于打开确认窗口；方向由 `CHAOX_JUNCTION_TURN_DIR` 选择，默认左）→ 后期窗口内中心线稳定压线且非多路黑连续 3 帧即停并短刹车 → 清锁存、延时相对重新武装后恢复循迹；最大时长内未确认则 `MODE_JUNCTION_FAILED` 停车锁存（LED 亮）。丢线先保持最后方向前进 400 ms，超时才进 `MODE_LOST_BACK` 后退；进入后每轮先采样，见线即回，超时 400 ms。切换条件与计时常量写在 `Src/main.c`，改之前先看 `Src/AGENTS.md` 里的时序表。
+- 优先级 `TRACK_SMOKE > IMU_SMOKE > MISSION > 旧回退`；旧回退仅在三个宏都为 0 时编译，保留五路循迹、丢线后退、路口停车→对齐→转向→确认/失败锁存，宏与时序以 `main.c` 为准。
+- 改任务/调试行为先改宏：赛题速度、几何、超时、`MISSION_NO_VISION_MODE`、`MISSION_IMU_SMOKE_PRINT_UART`、`MISSION_RETURN_SIDE` 都在 `mission_config.h`；诊断/冒烟开关在 `main.c` 顶部；灰度/PID/电机数值在各自 `.c`。
 
-## 编码与生成边界
+## 生成边界
 
-- 所有 `.c`/`.h` 统一 **UTF-8（无 BOM）、CRLF**，新文件也用 UTF-8 保存（2026-12-14 已从 GBK 全量迁移）。
-- CubeMX 生成的 `.c` 只改 `USER CODE` 区；手写模块（motor/track/PID）随意改。
-- 新增模块的 `.c` 要同时加进根 `CMakeLists.txt` 的 `target_sources`；头文件放 `Inc/`，已在 include 路径里。
+- CubeMX 文件只改 `USER CODE` 区；新模块 `Inc/<m>.h` + `Src/<m>.c` 并加入根 `CMakeLists.txt` 的 `target_sources`；编码与临时文件规则见根 `AGENTS.md`。
