@@ -1223,60 +1223,114 @@ void Mission_Step(void)
 
         case MISSION_T1_MERGE_MAIN:
         {
-            float   yaw       = Mission_GetYawWrapped();
-            float   abs_yaw   = Mission_Fabs(yaw);
-            uint8_t black_cnt = Track_BlackCount();
+            float   yaw     = Mission_GetYawWrapped();
+            float   abs_yaw = Mission_Fabs(yaw);
 
             Track_ClearCrossFlag();
 
             if (s_merge_phase == 0U)
             {
-                /* 子阶段 0：短刹车消惯性（60 ms） */
+                /* 子阶段 0：短刹车消圆弧惯性（60 ms） */
                 Motion_StopAll();
                 if (elapsed >= MISSION_MERGE_BRAKE_MS)
                 {
+                    s_merge_phase      = 1U;
                     s_merge_phase_tick = now;
-                    if (black_cnt >= 1U && abs_yaw <= 35.0f)
-                    {
-                        Motion_ResetTurn(now);
-                        s_merge_phase = 2U;
-                    }
-                    else
-                    {
-                        s_merge_phase = 1U;
-                    }
-                }
-            }
-            else if (s_merge_phase == 1U)
-            {
-                /* 子阶段 1：未压线单侧前进绕弯找主线（速度闭环 14 cm/s，不受电池压降影响） */
-                if (black_cnt >= 1U ||
-                    abs_yaw <= 20.0f ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 1200U)
-                {
-                    Motion_StopAll();
-                    Motion_ResetTurn(now);
-                    s_merge_phase      = 2U;
-                    s_merge_phase_tick = now;
-                }
-                else if (s_d1 == 2U)
-                {
-                    Motion_SetTargetSpeed(0.0f, MISSION_SPEED_ALIGN_CMS);
-                }
-                else
-                {
-                    Motion_SetTargetSpeed(MISSION_SPEED_ALIGN_CMS, 0.0f);
+                    s_line_hit_cnt     = 0U;
                 }
             }
             else
             {
-                /* 子阶段 2：带 GZ 阻尼 PD 精确回正 0° */
-                if (Motion_TurnToHeadingCore(0.0f, MISSION_MERGE_TURN_PWM, now) != 0U)
+                /* 子阶段 1：单侧轮为圆心向前绕弯 + 盯住目标侧两路压线保线，回正 0° 后无缝切主直线 */
+                uint8_t side_on;
+                uint8_t mid_on;
+                uint8_t opp_on;
+
+                if (s_d1 == 2U)
                 {
-                    Motion_StopAll();
+                    side_on = (Track_IsSensorBlack(0U) != 0U || Track_IsSensorBlack(1U) != 0U) ? 1U : 0U;
+                    opp_on  = (Track_IsSensorBlack(3U) != 0U || Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
+                }
+                else
+                {
+                    side_on = (Track_IsSensorBlack(3U) != 0U || Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
+                    opp_on  = (Track_IsSensorBlack(0U) != 0U || Track_IsSensorBlack(1U) != 0U) ? 1U : 0U;
+                }
+                mid_on = (Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
+
+                if (track_tick != 0U)
+                {
+                    if (abs_yaw <= 12.0f && (side_on != 0U || mid_on != 0U))
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+                }
+
+                if (s_line_hit_cnt >= 3U ||
+                    (uint32_t)(now - s_merge_phase_tick) >= 2500U)
+                {
                     Track_ResetState();
                     PID_Reset();
                     Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                }
+                else
+                {
+                    float left_cms;
+                    float right_cms;
+
+                    if (opp_on != 0U && side_on == 0U && mid_on == 0U)
+                    {
+                        /* 车头绕过头偏到黑线对侧：温和向回拉 */
+                        if (s_d1 == 2U)
+                        {
+                            left_cms  = 12.0f;
+                            right_cms = 3.0f;
+                        }
+                        else
+                        {
+                            left_cms  = 3.0f;
+                            right_cms = 12.0f;
+                        }
+                    }
+                    else if (abs_yaw > 12.0f)
+                    {
+                        /* 以内侧轮为圆心向前绕弯：压住线慢速平稳转正，全白稍快扫上主线 */
+                        float outer_cms = (side_on != 0U || mid_on != 0U) ? 12.5f : 14.5f;
+
+                        if (s_d1 == 2U)
+                        {
+                            left_cms  = 0.0f;
+                            right_cms = outer_cms;
+                        }
+                        else
+                        {
+                            left_cms  = outer_cms;
+                            right_cms = 0.0f;
+                        }
+                    }
+                    else
+                    {
+                        /* 航向已近 0° 但尚未满足压线退出：温和向前靠线 */
+                        if (s_d1 == 2U)
+                        {
+                            left_cms  = 8.0f;
+                            right_cms = 12.0f;
+                        }
+                        else
+                        {
+                            left_cms  = 12.0f;
+                            right_cms = 8.0f;
+                        }
+                    }
+
+                    Motion_SetTargetSpeed(left_cms, right_cms);
                 }
             }
             break;
