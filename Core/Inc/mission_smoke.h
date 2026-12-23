@@ -40,6 +40,10 @@ void Mission_TrackSmokeTest_Step(void);
 void Mission_EncSmokeTest_Init(void);
 void Mission_EncSmokeTest_Step(void);
 
+/* 纯循迹单独工作模式接口（瞬时中路 S2 严格锁线 + 双轮速度闭环，不跑赛题状态机） */
+void Mission_TrackOnlyDrive_Init(void);
+void Mission_TrackOnlyDrive_Step(void);
+
 #ifdef __cplusplus
 }
 #endif

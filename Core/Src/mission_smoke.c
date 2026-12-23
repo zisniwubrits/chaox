@@ -3,6 +3,7 @@
 #include "motion.h"
 #include "motor.h"
 #include "encoder.h"
+#include "PID.h"
 #include "track.h"
 #include "mpu6050.h"
 #include "usart.h"
@@ -657,5 +658,75 @@ void Mission_EncSmokeTest_Step(void)
             uint16_t tx_len = (len < (int)sizeof(buf)) ? (uint16_t)len : (uint16_t)(sizeof(buf) - 1U);
             (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 20U);
         }
+    }
+}
+
+/* ======================== 纯循迹单独工作模式 ======================== */
+
+static uint32_t s_trk_only_last_10ms_tick = 0U;
+static uint32_t s_trk_only_last_1ms_tick  = 0U;
+
+void Mission_TrackOnlyDrive_Init(void)
+{
+    uint32_t now;
+
+    Motion_StopAll();
+    Encoder_Init();
+    Track_ResetState();
+    PID_Reset();
+    Smoke_LedSet(0U);
+
+    if (MPU6050_Init() == HAL_OK)
+    {
+        MPU6050_ResetYaw(0.0f);
+        (void)MPU6050_Update();
+        Motion_Init(1U);
+    }
+    else
+    {
+        Motion_Init(0U);
+    }
+
+    now = HAL_GetTick();
+    s_trk_only_last_10ms_tick = now;
+    s_trk_only_last_1ms_tick  = now - MISSION_TRACK_PERIOD_MS;
+}
+
+void Mission_TrackOnlyDrive_Step(void)
+{
+    uint32_t now           = HAL_GetTick();
+    uint8_t  track_updated = 0U;
+    uint8_t  ctrl_10ms     = 0U;
+
+    /* 每 10 ms 更新双轮编码器（及在线时更新 MPU6050） */
+    if ((uint32_t)(now - s_trk_only_last_10ms_tick) >= MISSION_IMU_PERIOD_MS)
+    {
+        s_trk_only_last_10ms_tick = now;
+        Encoder_Update();
+        if (Motion_IsImuOnline() != 0U)
+        {
+            (void)MPU6050_Update();
+        }
+        ctrl_10ms = 1U;
+    }
+
+    /* 每 1 ms 采样五路灰度并清除横线/路口锁存标志，不触发短横线停车 */
+    if ((uint32_t)(now - s_trk_only_last_1ms_tick) >= MISSION_TRACK_PERIOD_MS)
+    {
+        s_trk_only_last_1ms_tick = now;
+        track_updated            = Track_Read();
+        Track_ClearCrossFlag();
+    }
+
+    /* 仅执行瞬时中路 S2 严格锁线 + 目标巡航速度控制 */
+    Motion_FollowSolidSpeed(track_updated, MISSION_SPEED_STRAIGHT_CMS);
+
+    /* PA12 LED 实时指示中路 S2：压黑亮、脱线灭 */
+    Smoke_LedSet((Track_IsSensorBlack(2U) != 0U) ? 1U : 0U);
+
+    /* 每 10 ms 执行双轮独立速度闭环 PI 输出 */
+    if (ctrl_10ms != 0U)
+    {
+        Motion_RunSpeedLoop10ms();
     }
 }
