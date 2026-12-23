@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include "main.h"
+#include "mission_smoke.h"
 
 /* 无机械臂组完整赛题任务状态枚举 */
 typedef enum
@@ -72,25 +73,6 @@ void Mission_Step(void);
 Mission_State_t Mission_GetState(void);
 void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3);
 uint8_t Mission_GetExitNode(void);
-
-/* MPU6050 / I2C4 冒烟测试观测全局变量（供调试器 / pyOCD 读取） */
-extern volatile uint8_t  g_imu_smoke_ok;
-extern volatile uint8_t  g_imu_smoke_who_am_i;
-extern volatile float    g_imu_smoke_yaw_deg;
-extern volatile float    g_imu_smoke_gz_dps;
-extern volatile uint32_t g_imu_smoke_i2c_err;
-
-/* MPU6050 / I2C4 冒烟测试初始化与非阻塞推进接口 */
-void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test);
-void Mission_ImuSmokeTest_Step(void);
-
-/* 五路循迹传感器串口冒烟测试接口（USART3 实时打印，电机全程禁转） */
-void Mission_TrackSmokeTest_Init(void);
-void Mission_TrackSmokeTest_Step(void);
-
-/* 双轮编码器串口冒烟测试接口（USART3 实时打印，电机全程禁转） */
-void Mission_EncSmokeTest_Init(void);
-void Mission_EncSmokeTest_Step(void);
 
 #ifdef __cplusplus
 }
