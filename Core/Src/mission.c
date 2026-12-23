@@ -1,24 +1,20 @@
 #include "mission.h"
 #include "mission_config.h"
-#include "motor.h"
+#include "motion.h"
 #include "encoder.h"
 #include "PID.h"
 #include "track.h"
 #include "mpu6050.h"
 #include "vision_uart.h"
-#include "usart.h"
 #include <stdio.h>
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-#include "i2c.h"
-#endif
 
 /*
- * 无机械臂组完整赛题任务状态机与非阻塞运动原语实现。
+ * 无机械臂组完整赛题任务状态机（分阶段函数化调度器）。
  *
  * 全局航向约定：
  *   - 1 号起点朝右（+X）为 0°
  *   - 逆时针（左转）为正：+90° 朝上，-90° 朝下，±180° 朝左
- *   - 读取 IMU 航向时统一乘 MISSION_YAW_SIGN
+ *   - 航向角与运动原语统一由 motion 模块封装
  */
 
 /* ======================== 预存场地拓扑表 ======================== */
@@ -79,7 +75,6 @@ static uint32_t        s_last_imu_tick  = 0U;
 static uint32_t        s_last_trk_tick  = 0U;
 static uint32_t        s_led_tick       = 0U;
 static uint8_t         s_led_on         = 0U;
-static uint8_t         s_imu_online     = 0U;
 
 /* 识别到的三阶段数字与对侧出口 */
 static uint8_t         s_d1             = MISSION_FALLBACK_D1;
@@ -92,7 +87,7 @@ static uint8_t         s_exit_node      = 9U;
 static uint32_t        s_recog_retry_tick = 0U;
 #endif
 
-/* 运动辅助变量 */
+/* 任务流程辅助变量 */
 static float           s_target_yaw          = 0.0f;
 static float           s_arc_start_yaw       = 0.0f;
 static float           s_state_start_dist_cm = 0.0f;
@@ -107,23 +102,10 @@ static uint8_t         s_line_hit_cnt        = 0U;
 static uint8_t         s_bar_hit_cnt         = 0U;
 static uint16_t        s_gap_white_cnt       = 0U;
 static uint16_t        s_diag_black_cnt      = 0U;
-static uint32_t        s_curve_lost_tick     = 0U;
 static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
-
-/* 双轮独立速度闭环 PI 控制状态（10 ms 周期） */
-static uint8_t         s_speed_ctrl_active   = 0U;
-static float           s_target_l_cms        = 0.0f;
-static float           s_target_r_cms        = 0.0f;
-static float           s_spd_int_l           = 0.0f;
-static float           s_spd_int_r           = 0.0f;
-
-/* 原地闭环转向内部状态 */
-static uint32_t        s_turn_start_tick     = 0U;
-static uint32_t        s_turn_settle_tick    = 0U;
-static uint8_t         s_turn_settling       = 0U;
 
 /* ======================== 底层工具函数 ======================== */
 
@@ -132,84 +114,9 @@ static float Mission_Fabs(float x)
     return (x < 0.0f) ? -x : x;
 }
 
-static float Mission_ClampF(float val, float lo, float hi)
-{
-    if (val < lo)
-    {
-        return lo;
-    }
-    if (val > hi)
-    {
-        return hi;
-    }
-    return val;
-}
-
 static float Mission_StateDistCm(void)
 {
     return Encoder_GetDistanceCm() - s_state_start_dist_cm;
-}
-
-static void Motion_ResetSpeedPid(void)
-{
-    s_spd_int_l = 0.0f;
-    s_spd_int_r = 0.0f;
-}
-
-static void Motion_StopAll(void)
-{
-    Motor_Stop();
-    s_speed_ctrl_active = 0U;
-    s_target_l_cms      = 0.0f;
-    s_target_r_cms      = 0.0f;
-    s_spd_int_l         = 0.0f;
-    s_spd_int_r         = 0.0f;
-}
-
-static void Motion_SetTargetSpeed(float left_cms, float right_cms)
-{
-    if (Mission_Fabs(left_cms) < 0.5f && Mission_Fabs(right_cms) < 0.5f)
-    {
-        Motion_StopAll();
-        return;
-    }
-
-    s_target_l_cms      = left_cms;
-    s_target_r_cms      = right_cms;
-    s_speed_ctrl_active = 1U;
-}
-
-static int16_t Mission_ClampI16(int32_t val, int16_t lo, int16_t hi)
-{
-    if (val < (int32_t)lo)
-    {
-        return lo;
-    }
-    if (val > (int32_t)hi)
-    {
-        return hi;
-    }
-    return (int16_t)val;
-}
-
-/* 读取统一符号约定下的连续展开航向角（deg） */
-static float Mission_GetYaw(void)
-{
-    return MPU6050_GetYaw() * MISSION_YAW_SIGN;
-}
-
-/* 读取统一符号约定下的归一化航向角 [-180, 180)（deg） */
-static float Mission_GetYawWrapped(void)
-{
-    return MPU6050_AngleDiff(Mission_GetYaw(), 0.0f);
-}
-
-/* 读取统一符号约定下的 Z 轴实时角速度（°/s，逆时针左转为正、顺时针右转为负） */
-static float Mission_GetGyroZ(void)
-{
-    MPU6050_Data_t d;
-    MPU6050_GetData(&d);
-    return d.gz_dps * MISSION_YAW_SIGN;
 }
 
 static void Mission_LedSet(uint8_t on)
@@ -258,51 +165,6 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
     return &kRingReturnTable[0];
 }
 
-typedef struct
-{
-    const char *sign;
-    long        whole;
-    long        frac;
-} ImuSmoke_Fix2_t;
-
-static ImuSmoke_Fix2_t ImuSmoke_SplitFloat2(float val)
-{
-    ImuSmoke_Fix2_t out;
-    int32_t scaled = (int32_t)(val * 100.0f + ((val >= 0.0f) ? 0.5f : -0.5f));
-
-    if (scaled < 0)
-    {
-        out.sign = "-";
-        scaled   = -scaled;
-    }
-    else
-    {
-        out.sign = "";
-    }
-
-    out.whole = (long)(scaled / 100);
-    out.frac  = (long)(scaled % 100);
-    return out;
-}
-
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-static void ImuSmoke_UartSend(const char *buf, int len, size_t cap)
-{
-    if (len > 0)
-    {
-        uint16_t tx_len = (len < (int)cap) ? (uint16_t)len : (uint16_t)(cap - 1U);
-        (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 10U);
-    }
-}
-#endif
-
-static void Motion_ResetTurn(uint32_t now)
-{
-    s_turn_start_tick  = now;
-    s_turn_settle_tick = now;
-    s_turn_settling    = 0U;
-}
-
 /* 统一状态切换入口 */
 static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
 {
@@ -319,25 +181,25 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_bar_hit_cnt         = 0U;
     s_gap_white_cnt       = 0U;
     s_diag_black_cnt      = 0U;
-    s_curve_lost_tick     = 0U;
     s_merge_phase         = 0U;
     s_merge_phase_tick    = now;
     s_narrow_cnt          = 0U;
     s_cross_rearmed       = 0U;
+    Motion_ResetCurveLost();
     Motion_ResetSpeedPid();
     Motion_ResetTurn(now);
 
 #if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     {
         char buf[64];
-        ImuSmoke_Fix2_t yaw_f  = ImuSmoke_SplitFloat2(Mission_GetYaw());
-        ImuSmoke_Fix2_t dist_f = ImuSmoke_SplitFloat2(s_state_start_dist_cm);
+        Mission_Fix2_t yaw_f  = Mission_SplitFloat2(Motion_GetYaw());
+        Mission_Fix2_t dist_f = Mission_SplitFloat2(s_state_start_dist_cm);
         int len = snprintf(buf, sizeof(buf),
                            "[MIS] -> st=%u yaw=%s%ld.%02ld dist=%s%ld.%02ld cm\r\n",
                            (unsigned int)next_state,
                            yaw_f.sign, yaw_f.whole, yaw_f.frac,
                            dist_f.sign, dist_f.whole, dist_f.frac);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
+        Mission_UartSend(buf, len, sizeof(buf));
     }
 #endif
 }
@@ -448,433 +310,10 @@ static uint8_t Mission_StepRecog(uint8_t stage_id,
 #endif
 }
 
-/* ======================== 非阻塞运动原语（双轮速度闭环 + IMU） ======================== */
-
-/* 0. 双轮独立速度闭环 PI 执行器（每 10 ms 在 Encoder_Update() 与状态机之后运行） */
-static void Motion_RunSpeedLoop10ms(void)
-{
-    if (s_speed_ctrl_active == 0U)
-    {
-        return;
-    }
-
-    /* 左轮速度环：前馈 + PI */
-    if (Mission_Fabs(s_target_l_cms) < 0.5f)
-    {
-        s_spd_int_l = 0.0f;
-        LeftMotor(0);
-    }
-    else
-    {
-        float actual_l = Encoder_GetLeftSpeedCms();
-        float err_l    = s_target_l_cms - actual_l;
-        float ff_l     = (s_target_l_cms > 0.0f)
-                         ? (MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_l_cms))
-                         : (-MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_l_cms));
-        float out_l;
-
-        s_spd_int_l = Mission_ClampF(s_spd_int_l + (err_l * MISSION_SPD_KI),
-                                     -MISSION_SPD_INT_LIMIT,
-                                     MISSION_SPD_INT_LIMIT);
-        out_l = ff_l + (MISSION_SPD_KP * err_l) + s_spd_int_l;
-
-        if (out_l >= 0.0f)
-        {
-            LeftMotor(Mission_ClampI16((int32_t)(out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
-        }
-        else
-        {
-            LeftMotor_Back(Mission_ClampI16((int32_t)(-out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
-        }
-    }
-
-    /* 右轮速度环：前馈 + PI */
-    if (Mission_Fabs(s_target_r_cms) < 0.5f)
-    {
-        s_spd_int_r = 0.0f;
-        RightMotor(0);
-    }
-    else
-    {
-        float actual_r = Encoder_GetRightSpeedCms();
-        float err_r    = s_target_r_cms - actual_r;
-        float ff_r     = (s_target_r_cms > 0.0f)
-                         ? (MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_r_cms))
-                         : (-MISSION_SPD_FF_BASE + (MISSION_SPD_FF_K * s_target_r_cms));
-        float out_r;
-
-        s_spd_int_r = Mission_ClampF(s_spd_int_r + (err_r * MISSION_SPD_KI),
-                                     -MISSION_SPD_INT_LIMIT,
-                                     MISSION_SPD_INT_LIMIT);
-        out_r = ff_r + (MISSION_SPD_KP * err_r) + s_spd_int_r;
-
-        if (out_r >= 0.0f)
-        {
-            RightMotor(Mission_ClampI16((int32_t)(out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
-        }
-        else
-        {
-            RightMotor_Back(Mission_ClampI16((int32_t)(-out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
-        }
-    }
-}
-
-/* 1. 实线循迹（速度闭环 cm/s）：严格按中路 S2 压黑判据分层控速 + 脱线降速强回中 */
-static void Motion_FollowSolidSpeed(uint8_t track_updated, float base_cms)
-{
-    if (track_updated != 0U || s_speed_ctrl_active == 0U)
-    {
-        uint8_t mid_on  = (Track_ReadMiddleSensor() == 0U) ? 1U : 0U;
-        int16_t err     = Track_Error;
-        int16_t abs_err = (err < 0) ? (int16_t)(-err) : err;
-        float   left_cms;
-        float   right_cms;
-
-        if (mid_on != 0U)
-        {
-            /* 仅当中路 S2 压在黑线上时，按全速 base_cms 平稳行进 */
-            if (abs_err == 0)
-            {
-                float gz   = (s_imu_online != 0U) ? Mission_GetGyroZ() : 0.0f;
-                float damp = Mission_ClampF(0.06f * gz, -1.5f, 1.5f);
-                left_cms   = base_cms + damp;
-                right_cms  = base_cms - damp;
-            }
-            else
-            {
-                float diff = (abs_err <= 2) ? 4.0f : 7.5f;
-
-                if (err > 0)
-                {
-                    /* 线在左侧 -> 左转（左慢右快） */
-                    left_cms  = base_cms - diff;
-                    right_cms = base_cms + diff;
-                }
-                else
-                {
-                    /* 线在右侧 -> 右转（左快右慢） */
-                    left_cms  = base_cms + diff;
-                    right_cms = base_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
-            }
-        }
-        else
-        {
-            /* 中路 S2 已离开黑线：主动降速 + 强化回中差速，第一时间把 S2 拉回黑线正中 */
-            if (err == 0)
-            {
-                err     = (LastDirection < 0) ? -4 : 4;
-                abs_err = 4;
-            }
-
-            if (abs_err <= 4)
-            {
-                float ref_cms = base_cms * 0.75f;
-                float diff    = 9.0f;
-
-                if (err > 0)
-                {
-                    left_cms  = ref_cms - diff;
-                    right_cms = ref_cms + diff;
-                }
-                else
-                {
-                    left_cms  = ref_cms + diff;
-                    right_cms = ref_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
-            }
-            else if (abs_err <= 8)
-            {
-                float ref_cms = base_cms * 0.60f;
-                float diff    = 13.0f;
-
-                if (err > 0)
-                {
-                    left_cms  = ref_cms - diff;
-                    right_cms = ref_cms + diff;
-                }
-                else
-                {
-                    left_cms  = ref_cms + diff;
-                    right_cms = ref_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
-            }
-            else
-            {
-                /* 仅最外侧 S0 或 S4 压线：内轮 -2.0 cm/s，外轮 base_cms + 6.0 cm/s 强拉回中 */
-                if (err > 0)
-                {
-                    left_cms  = -2.0f;
-                    right_cms = base_cms + 6.0f;
-                }
-                else
-                {
-                    left_cms  = base_cms + 6.0f;
-                    right_cms = -2.0f;
-                }
-            }
-        }
-
-        Motion_SetTargetSpeed(left_cms, right_cms);
-    }
-}
-
-/* 2. IMU 航向闭环直行（速度闭环 cm/s，用于空白穿越、路口对齐、直穿路口、丢线保底） */
-static void Motion_DriveHeadingSpeed(float target_yaw, float base_cms)
-{
-    float err  = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
-    float gz   = (s_imu_online != 0U) ? Mission_GetGyroZ() : 0.0f;
-    float diff = Mission_ClampF((0.45f * err) - (0.04f * gz), -8.0f, 8.0f);
-
-    /* err > 0 需左转（逆时针） -> 左慢右快 */
-    Motion_SetTargetSpeed(base_cms - diff, base_cms + diff);
-}
-
-/* 3. 虚线循迹（速度闭环 cm/s）：全白/丢线无缝切 IMU 定航向直行，压黑走实线循迹 */
-static void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
-{
-    if (Lost_Flag != 0U || Track_IsAllWhite() != 0U)
-    {
-        Motion_DriveHeadingSpeed(target_yaw, MISSION_SPEED_ARC_SLOW_CMS);
-    }
-    else
-    {
-        Motion_FollowSolidSpeed(track_updated, MISSION_SPEED_ARC_SLOW_CMS);
-    }
-}
-
-/* 4. IMU 闭环原地转向核心：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停（支持指定最大 PWM） */
-static uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now)
-{
-    uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
-
-    /* 原地转向由 PWM 直接闭环控制，确保速度环不会覆盖输出 */
-    s_speed_ctrl_active = 0U;
-
-    if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
-    {
-        Motion_StopAll();
-        return 1U;
-    }
-
-    /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
-    if (MPU6050_IsOnline(60U) == 0U)
-    {
-        Motion_StopAll();
-        return 0U;
-    }
-
-    float err     = MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped());
-    float abs_err = Mission_Fabs(err);
-    float gz      = Mission_GetGyroZ();
-    float abs_gz  = Mission_Fabs(gz);
-
-    /* 到位锁定：角度进入容差且角速度停稳，连续保持 MISSION_TURN_SETTLE_MS 确认到位 */
-    if (abs_err <= MISSION_TURN_TOL_DEG)
-    {
-        Motion_StopAll();
-        if (abs_gz <= MISSION_TURN_STOP_GZ_DPS)
-        {
-            if (s_turn_settling == 0U)
-            {
-                s_turn_settling    = 1U;
-                s_turn_settle_tick = now;
-            }
-            else if ((uint32_t)(now - s_turn_settle_tick) >= MISSION_TURN_SETTLE_MS)
-            {
-                return 1U;
-            }
-        }
-        else
-        {
-            s_turn_settling = 0U;
-        }
-        return 0U;
-    }
-
-    s_turn_settling = 0U;
-
-    /* 连续前瞻滑停：当前顺滑转动产生的惯性已足够滑入目标角度时立即收油滑停 */
-    float pd_err = err - (MISSION_TURN_KD * gz);
-    if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
-    {
-        Motion_StopAll();
-        return 0U;
-    }
-
-    /* 连续平滑驱动 + 起转软斜坡 */
-    int16_t pwm = Mission_ClampI16((int32_t)(Mission_Fabs(pd_err) * MISSION_TURN_KP),
-                                   MISSION_TURN_MIN_PWM,
-                                   max_pwm);
-
-    if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
-    {
-        int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
-        pwm = (int16_t)ramp_pwm;
-    }
-
-    if (err > 0.0f)
-    {
-        /* 逆时针左转：左轮后退 + 右轮前进 */
-        LeftMotor_Back(pwm);
-        RightMotor(pwm);
-    }
-    else
-    {
-        /* 顺时针右转：左轮前进 + 右轮后退 */
-        LeftMotor(pwm);
-        RightMotor_Back(pwm);
-    }
-
-    return 0U;
-}
-
-static uint8_t Motion_TurnToHeading(float target_yaw, uint32_t now)
-{
-    return Motion_TurnToHeadingCore(target_yaw, MISSION_TURN_MAX_PWM, now);
-}
-
-/* 辅助：原地转向并在接近目标航向时启用中路见线提前交接，避免把车推离黑线 */
-static uint8_t Mission_TurnToHeadingWithLineCatch(float target_yaw,
-                                                  float early_yaw_deg,
-                                                  uint8_t track_tick,
-                                                  uint32_t now)
-{
-    float yaw_err = Mission_Fabs(MPU6050_AngleDiff(target_yaw, Mission_GetYawWrapped()));
-
-    if (yaw_err <= early_yaw_deg)
-    {
-        if (track_tick != 0U)
-        {
-            if (Track_ReadMiddleSensor() == 0U)
-            {
-                if (s_line_hit_cnt < 0xFFU)
-                {
-                    s_line_hit_cnt++;
-                }
-            }
-            else
-            {
-                s_line_hit_cnt = 0U;
-            }
-        }
-
-        if (s_line_hit_cnt >= MISSION_ALIGN0_CENTER_HITS)
-        {
-            Motion_StopAll();
-            return 1U;
-        }
-    }
-    else
-    {
-        s_line_hit_cnt = 0U;
-    }
-
-    return Motion_TurnToHeading(target_yaw, now);
-}
-
-/* 辅助：实线循迹（速度闭环）+ 丢线时按给定航向 IMU 保底（不退车） */
-static void Motion_FollowSolidWithFallbackSpeed(float fallback_yaw,
-                                                uint8_t track_updated,
-                                                float base_cms)
-{
-    if (Lost_Flag != 0U)
-    {
-        Motion_DriveHeadingSpeed(fallback_yaw, base_cms);
-    }
-    else
-    {
-        Motion_FollowSolidSpeed(track_updated, base_cms);
-    }
-}
-
-/* 辅助：弯道专用实线循迹（速度闭环：入弧方向锁 + 丢线前 450 ms 温和差速追线，超时平速直行寻线） */
-static void Motion_FollowCurve(uint8_t track_updated,
-                               int8_t expected_dir,
-                               uint32_t state_elapsed,
-                               float base_cms)
-{
-    if (Lost_Flag == 0U)
-    {
-        if (Track_BlackCount() >= 1U)
-        {
-            s_curve_lost_tick = 0U;
-        }
-
-        /* 入弧前 MISSION_ARC_LOCK_MS 内屏蔽与预期弯道方向相反的外侧单灯擦边干扰 */
-        if (state_elapsed < MISSION_ARC_LOCK_MS && expected_dir != 0)
-        {
-            if ((expected_dir < 0 && Track_Error >= 8) ||
-                (expected_dir > 0 && Track_Error <= -8))
-            {
-                Motion_SetTargetSpeed(base_cms, base_cms);
-                return;
-            }
-        }
-
-        Motion_FollowSolidSpeed(track_updated, base_cms);
-        return;
-    }
-
-    uint32_t now = HAL_GetTick();
-    if (s_curve_lost_tick == 0U)
-    {
-        s_curve_lost_tick = (now == 0U) ? 1U : now;
-    }
-
-    uint32_t lost_elapsed = (uint32_t)(now - s_curve_lost_tick);
-
-    if (lost_elapsed <= 450U)
-    {
-        /* 前 450 ms：优先按 expected_dir（非 0 时）否则按 LastDirection 温和单边追线 */
-        int8_t dir = (expected_dir != 0) ? expected_dir : ((LastDirection >= 0) ? 1 : -1);
-        if (dir > 0)
-        {
-            Motion_SetTargetSpeed(0.0f, base_cms + 6.0f);
-        }
-        else
-        {
-            Motion_SetTargetSpeed(base_cms + 6.0f, 0.0f);
-        }
-    }
-    else
-    {
-        /* 超过 450 ms：平速直行向前寻线，杜绝原地绕圈 */
-        Motion_SetTargetSpeed(base_cms, base_cms);
-    }
-}
-
 /* 辅助：检查圆弧是否走满目标有符号累计转角 */
 static uint8_t Mission_IsArcAngleReached(float target_delta_deg)
 {
-    float delta = Mission_GetYaw() - s_arc_start_yaw;
+    float delta = Motion_GetYaw() - s_arc_start_yaw;
 
     if (target_delta_deg < 0.0f)
     {
@@ -886,116 +325,38 @@ static uint8_t Mission_IsArcAngleReached(float target_delta_deg)
     }
 }
 
-/* ======================== 对外接口实现 ======================== */
+/* ======================== 7 个阶段执行函数 ======================== */
 
-void Mission_Init(void)
+/* 阶段 0：校准完成等待发车 */
+static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
 {
-    uint32_t now;
-
     Motion_StopAll();
-    Mission_BuzzerSet(0U);
-    Mission_LedSet(1U);
+    Track_ClearCrossFlag();
+    Mission_LedBlink(now, MISSION_CALIB_LED_PERIOD_MS);
 
-#if (MISSION_NO_VISION_MODE == 0U)
-    Vision_Init();
+    if (elapsed >= MISSION_START_DELAY_MS)
+    {
+        Mission_LedSet(0U);
+        MPU6050_ResetYaw(0.0f);
+        Track_ResetState();
+        PID_Reset();
+#if (MISSION_START_AT_TASK2 != 0U)
+        Mission_EnterState(MISSION_T2_TO_MARK2, now);
+#else
+        Mission_EnterState(MISSION_T1_TO_MARK1, now);
 #endif
-
-    Encoder_Init();
-    Motion_ResetSpeedPid();
-    s_state_start_dist_cm = Encoder_GetDistanceCm();
-
-    if (MPU6050_Init() == HAL_OK)
-    {
-        s_imu_online = 1U;
-        /* 上电静止阶段完成 Z 轴陀螺仪零偏校准（不在运行期 Mission_Step 中阻塞） */
-        (void)MPU6050_CalibrateGyroZ(MISSION_CALIB_SAMPLES, MISSION_CALIB_INTERVAL_MS);
     }
-    else
-    {
-        s_imu_online = 0U;
-    }
-
-    MPU6050_ResetYaw(0.0f);
-    Track_ResetState();
-    PID_Reset();
-
-    s_d1        = MISSION_FALLBACK_D1;
-    s_d2        = MISSION_FALLBACK_D2;
-    s_d3        = MISSION_FALLBACK_D3;
-    s_exit_node = Mission_GetRingForwardPlan(s_d3)->exit_node;
-
-    now = HAL_GetTick();
-    s_last_imu_tick = now;
-    s_last_trk_tick = now - MISSION_TRACK_PERIOD_MS;
-    s_led_tick      = now;
-#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    {
-        char buf[32];
-        int len = snprintf(buf, sizeof(buf),
-                           "[MIS] INIT imu=%u\r\n",
-                           (unsigned int)s_imu_online);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-    }
-#endif
-    Mission_EnterState(MISSION_INIT_CALIB, now);
 }
 
-void Mission_Step(void)
+/* 阶段 1：1 号识别 + 45° 空白穿越 + 2/3 号水平段与 R30 圆弧汇回主路 */
+static void Mission_RunTask1_GapAndArc(uint32_t now,
+                                       uint32_t elapsed,
+                                       float dist,
+                                       uint8_t track_tick,
+                                       uint8_t track_updated)
 {
-    uint32_t now           = HAL_GetTick();
-    uint32_t elapsed       = (uint32_t)(now - s_state_tick);
-    uint8_t  track_updated = 0U;
-    uint8_t  track_tick    = 0U;
-    uint8_t  ctrl_10ms     = 0U;
-    float    dist;
-
-    /* 10 ms 固定节拍更新 MPU6050 航向角积分与双轮编码器 */
-    if ((uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
-    {
-        s_last_imu_tick = now;
-        if (s_imu_online != 0U)
-        {
-            (void)MPU6050_Update();
-        }
-        Encoder_Update();
-        ctrl_10ms = 1U;
-    }
-
-    /* 1 ms 固定节拍采样五路灰度传感器 */
-    if ((uint32_t)(now - s_last_trk_tick) >= MISSION_TRACK_PERIOD_MS)
-    {
-        s_last_trk_tick = now;
-        track_tick      = 1U;
-        track_updated   = Track_Read();
-    }
-
-    dist = Mission_StateDistCm();
-
     switch (s_state)
     {
-        /* -------------------- 0. 校准完成等待发车 -------------------- */
-        case MISSION_INIT_CALIB:
-        {
-            Motion_StopAll();
-            Track_ClearCrossFlag();
-            Mission_LedBlink(now, MISSION_CALIB_LED_PERIOD_MS);
-
-            if (elapsed >= MISSION_START_DELAY_MS)
-            {
-                Mission_LedSet(0U);
-                MPU6050_ResetYaw(0.0f);
-                Track_ResetState();
-                PID_Reset();
-#if (MISSION_START_AT_TASK2 != 0U)
-                Mission_EnterState(MISSION_T2_TO_MARK2, now);
-#else
-                Mission_EnterState(MISSION_T1_TO_MARK1, now);
-#endif
-            }
-            break;
-        }
-
-        /* -------------------- 任务 1：1 号识别 + 45° 空白穿越 -------------------- */
         case MISSION_T1_TO_MARK1:
         {
             uint8_t mark1_hit = 0U;
@@ -1146,7 +507,7 @@ void Mission_Step(void)
 
         case MISSION_T1_ALIGN_0:
         {
-            float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
+            float yaw_err = Mission_Fabs(MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped()));
 
             Track_ClearCrossFlag();
 
@@ -1195,7 +556,7 @@ void Mission_Step(void)
 
         case MISSION_T1_ARC_TO_MAIN:
         {
-            float   yaw          = Mission_GetYaw();
+            float   yaw          = Motion_GetYaw();
             int8_t  expected_dir = (s_d1 == 2U) ? -1 : 1;
             uint8_t in_arc       = (dist >= 25.0f ||
                                     (s_d1 == 2U && yaw <= -8.0f) ||
@@ -1284,8 +645,8 @@ void Mission_Step(void)
 
         case MISSION_T1_MERGE_MAIN:
         {
-            float   yaw     = Mission_GetYawWrapped();
-            float   abs_yaw = Mission_Fabs(yaw);
+            float yaw     = Motion_GetYawWrapped();
+            float abs_yaw = Mission_Fabs(yaw);
 
             Track_ClearCrossFlag();
 
@@ -1397,10 +758,23 @@ void Mission_Step(void)
             break;
         }
 
-        /* -------------------- 任务 2：2 号识别 + 正五边形绕圈 -------------------- */
+        default:
+            break;
+    }
+}
+
+/* 阶段 2：2 号识别 + 正五边形绕圈 + 回主路 */
+static void Mission_RunTask2_Pentagon(uint32_t now,
+                                      uint32_t elapsed,
+                                      float dist,
+                                      uint8_t track_tick,
+                                      uint8_t track_updated)
+{
+    switch (s_state)
+    {
         case MISSION_T2_TO_MARK2:
         {
-            float   yaw_err   = Mission_Fabs(MPU6050_AngleDiff(0.0f, Mission_GetYawWrapped()));
+            float   yaw_err   = Mission_Fabs(MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped()));
             uint8_t mark2_hit = 0U;
             float   spd       = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                                 ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
@@ -1487,10 +861,11 @@ void Mission_Step(void)
         case MISSION_T2_TURN_BRANCH:
         {
             Track_ClearCrossFlag();
-            if (Mission_TurnToHeadingWithLineCatch(s_target_yaw,
-                                                   MISSION_ALIGN0_EARLY_YAW_DEG,
-                                                   track_tick,
-                                                   now) != 0U)
+            if (Motion_TurnToHeadingWithLineCatch(s_target_yaw,
+                                                  MISSION_ALIGN0_EARLY_YAW_DEG,
+                                                  track_tick,
+                                                  now,
+                                                  &s_line_hit_cnt) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -1534,10 +909,11 @@ void Mission_Step(void)
             float edge_yaw = pent_table[s_pent_edge];
 
             Track_ClearCrossFlag();
-            if (Mission_TurnToHeadingWithLineCatch(edge_yaw,
-                                                   MISSION_PENT_EARLY_YAW_DEG,
-                                                   track_tick,
-                                                   now) != 0U)
+            if (Motion_TurnToHeadingWithLineCatch(edge_yaw,
+                                                  MISSION_PENT_EARLY_YAW_DEG,
+                                                  track_tick,
+                                                  now,
+                                                  &s_line_hit_cnt) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -1644,10 +1020,11 @@ void Mission_Step(void)
         case MISSION_T2_TURN_BACK_BRANCH:
         {
             Track_ClearCrossFlag();
-            if (Mission_TurnToHeadingWithLineCatch(s_target_yaw,
-                                                   MISSION_ALIGN0_EARLY_YAW_DEG,
-                                                   track_tick,
-                                                   now) != 0U)
+            if (Motion_TurnToHeadingWithLineCatch(s_target_yaw,
+                                                  MISSION_ALIGN0_EARLY_YAW_DEG,
+                                                  track_tick,
+                                                  now,
+                                                  &s_line_hit_cnt) != 0U)
             {
                 Track_ResetState();
                 PID_Reset();
@@ -1702,10 +1079,11 @@ void Mission_Step(void)
         case MISSION_T2_TURN_MAIN:
         {
             Track_ClearCrossFlag();
-            if (Mission_TurnToHeadingWithLineCatch(0.0f,
-                                                   MISSION_ALIGN0_EARLY_YAW_DEG,
-                                                   track_tick,
-                                                   now) != 0U)
+            if (Motion_TurnToHeadingWithLineCatch(0.0f,
+                                                  MISSION_ALIGN0_EARLY_YAW_DEG,
+                                                  track_tick,
+                                                  now,
+                                                  &s_line_hit_cnt) != 0U)
             {
                 MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
@@ -1715,12 +1093,26 @@ void Mission_Step(void)
             break;
         }
 
-        /* -------------------- 任务 3 & 4：3 号识别 + 圆环选点 + 虚线穿 O -------------------- */
+        default:
+            break;
+    }
+}
+
+/* 阶段 3：3 号识别 + 圆环入口与选点弧线 */
+static void Mission_RunTask3_RingSelect(uint32_t now,
+                                        uint32_t elapsed,
+                                        float dist,
+                                        uint8_t track_tick,
+                                        uint8_t track_updated)
+{
+    switch (s_state)
+    {
         case MISSION_T3_TO_MARK3:
         {
             float spd = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                         ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 #if (MISSION_STOP_AFTER_TASK2 != 0U)
+            (void)track_tick;
             Track_ClearCrossFlag();
             if (dist >= 25.0f || elapsed >= (MISSION_CM_TO_MS(25.0f) * 3U))
             {
@@ -1804,7 +1196,7 @@ void Mission_Step(void)
             Track_ClearCrossFlag();
             if (Motion_TurnToHeading(plan->entry_yaw, now) != 0U)
             {
-                s_arc_start_yaw = Mission_GetYaw();
+                s_arc_start_yaw = Motion_GetYaw();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T3_RING_ARC, now);
@@ -1819,7 +1211,7 @@ void Mission_Step(void)
             float    max_cm       = plan->arc_len_cm * 1.45f;
             uint32_t max_ms       = MISSION_CM_TO_MS(max_cm) * 2U;
             int8_t   expected_dir = (plan->arc_delta_deg < 0.0f) ? -1 : 1;
-            float    delta_yaw    = Mission_GetYaw() - s_arc_start_yaw;
+            float    delta_yaw    = Motion_GetYaw() - s_arc_start_yaw;
             float    remain_deg   = (plan->arc_delta_deg < 0.0f)
                                     ? (delta_yaw - plan->arc_delta_deg)
                                     : (plan->arc_delta_deg - delta_yaw);
@@ -1842,6 +1234,20 @@ void Mission_Step(void)
             break;
         }
 
+        default:
+            break;
+    }
+}
+
+/* 阶段 4：转向对准虚线斜线 + 虚线直穿中心区 O 至对侧出口 */
+static void Mission_RunTask4_CrossO(uint32_t now,
+                                    uint32_t elapsed,
+                                    float dist,
+                                    uint8_t track_tick,
+                                    uint8_t track_updated)
+{
+    switch (s_state)
+    {
         case MISSION_T4_TURN_DIAG:
         {
             const RingForwardPlan_t *plan = Mission_GetRingForwardPlan(s_d3);
@@ -1924,7 +1330,20 @@ void Mission_Step(void)
             break;
         }
 
-        /* -------------------- 任务 5：自主最短返程与停稳提示 -------------------- */
+        default:
+            break;
+    }
+}
+
+/* 阶段 5：自主最短返程至 1 号起点 */
+static void Mission_RunTask5_Return(uint32_t now,
+                                    uint32_t elapsed,
+                                    float dist,
+                                    uint8_t track_tick,
+                                    uint8_t track_updated)
+{
+    switch (s_state)
+    {
         case MISSION_T5_TURN_RETURN_ARC:
         {
             const RingReturnPlan_t *ret_plan = Mission_GetRingReturnPlan(s_exit_node);
@@ -1932,7 +1351,7 @@ void Mission_Step(void)
             Track_ClearCrossFlag();
             if (Motion_TurnToHeading(ret_plan->start_yaw, now) != 0U)
             {
-                s_arc_start_yaw = Mission_GetYaw();
+                s_arc_start_yaw = Motion_GetYaw();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T5_RETURN_ARC, now);
@@ -1947,7 +1366,7 @@ void Mission_Step(void)
             float    max_cm       = ret_plan->arc_len_cm * 1.45f;
             uint32_t max_ms       = MISSION_CM_TO_MS(max_cm) * 2U;
             int8_t   expected_dir = (ret_plan->arc_delta_deg < 0.0f) ? -1 : 1;
-            float    delta_yaw    = Mission_GetYaw() - s_arc_start_yaw;
+            float    delta_yaw    = Motion_GetYaw() - s_arc_start_yaw;
             float    remain_deg   = (ret_plan->arc_delta_deg < 0.0f)
                                     ? (delta_yaw - ret_plan->arc_delta_deg)
                                     : (ret_plan->arc_delta_deg - delta_yaw);
@@ -1974,7 +1393,7 @@ void Mission_Step(void)
             Track_ClearCrossFlag();
             if (Motion_TurnToHeading(180.0f, now) != 0U)
             {
-                if (Mission_Fabs(MPU6050_AngleDiff(180.0f, Mission_GetYawWrapped())) <= 20.0f)
+                if (Mission_Fabs(MPU6050_AngleDiff(180.0f, Motion_GetYawWrapped())) <= 20.0f)
                 {
                     MPU6050_ResetYaw(180.0f);
                 }
@@ -2084,10 +1503,11 @@ void Mission_Step(void)
                 float arc_entry_yaw = (MISSION_RETURN_SIDE == 2U) ? 90.0f : -90.0f;
 
                 Track_ClearCrossFlag();
-                if (Mission_TurnToHeadingWithLineCatch(arc_entry_yaw,
-                                                       MISSION_ALIGN0_EARLY_YAW_DEG,
-                                                       track_tick,
-                                                       now) != 0U)
+                if (Motion_TurnToHeadingWithLineCatch(arc_entry_yaw,
+                                                      MISSION_ALIGN0_EARLY_YAW_DEG,
+                                                      track_tick,
+                                                      now,
+                                                      &s_line_hit_cnt) != 0U)
                 {
                     Track_ResetState();
                     PID_Reset();
@@ -2103,7 +1523,7 @@ void Mission_Step(void)
                 uint32_t arc_elapsed  = (uint32_t)(now - s_ret_sub_tick);
                 float    arc_dist     = Encoder_GetDistanceCm() - s_ret_sub_dist_cm;
                 int8_t   expected_dir = (MISSION_RETURN_SIDE == 2U) ? 1 : -1;
-                float    rem_180      = Mission_Fabs(MPU6050_AngleDiff(180.0f, Mission_GetYawWrapped()));
+                float    rem_180      = Mission_Fabs(MPU6050_AngleDiff(180.0f, Motion_GetYawWrapped()));
                 float    arc_spd      = (rem_180 <= (90.0f - MISSION_ARC_SLOW_YAW_DEG))
                                         ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
 
@@ -2246,14 +1666,129 @@ void Mission_Step(void)
             break;
         }
 
-        /* -------------------- 完成停稳与声光提示 -------------------- */
-        case MISSION_FINISH:
         default:
-        {
-            Motion_StopAll();
-            Mission_LedBlink(now, MISSION_LED_FINISH_PERIOD_MS);
             break;
+    }
+}
+
+/* 阶段 6：完成停稳与声光提示 */
+static void Mission_RunFinish(uint32_t now)
+{
+    Motion_StopAll();
+    Mission_LedBlink(now, MISSION_LED_FINISH_PERIOD_MS);
+}
+
+/* ======================== 对外接口实现 ======================== */
+
+void Mission_Init(void)
+{
+    uint32_t now;
+    uint8_t  imu_online = 0U;
+
+    Motion_Init(0U);
+    Mission_BuzzerSet(0U);
+    Mission_LedSet(1U);
+
+#if (MISSION_NO_VISION_MODE == 0U)
+    Vision_Init();
+#endif
+
+    Encoder_Init();
+    Motion_ResetSpeedPid();
+    s_state_start_dist_cm = Encoder_GetDistanceCm();
+
+    if (MPU6050_Init() == HAL_OK)
+    {
+        imu_online = 1U;
+        /* 上电静止阶段完成 Z 轴陀螺仪零偏校准（不在运行期 Mission_Step 中阻塞） */
+        (void)MPU6050_CalibrateGyroZ(MISSION_CALIB_SAMPLES, MISSION_CALIB_INTERVAL_MS);
+    }
+    Motion_SetImuOnline(imu_online);
+
+    MPU6050_ResetYaw(0.0f);
+    Track_ResetState();
+    PID_Reset();
+
+    s_d1        = MISSION_FALLBACK_D1;
+    s_d2        = MISSION_FALLBACK_D2;
+    s_d3        = MISSION_FALLBACK_D3;
+    s_exit_node = Mission_GetRingForwardPlan(s_d3)->exit_node;
+
+    now = HAL_GetTick();
+    s_last_imu_tick = now;
+    s_last_trk_tick = now - MISSION_TRACK_PERIOD_MS;
+    s_led_tick      = now;
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+    {
+        char buf[32];
+        int len = snprintf(buf, sizeof(buf),
+                           "[MIS] INIT imu=%u\r\n",
+                           (unsigned int)Motion_IsImuOnline());
+        Mission_UartSend(buf, len, sizeof(buf));
+    }
+#endif
+    Mission_EnterState(MISSION_INIT_CALIB, now);
+}
+
+void Mission_Step(void)
+{
+    uint32_t now           = HAL_GetTick();
+    uint32_t elapsed       = (uint32_t)(now - s_state_tick);
+    uint8_t  track_updated = 0U;
+    uint8_t  track_tick    = 0U;
+    uint8_t  ctrl_10ms     = 0U;
+    float    dist;
+
+    /* 10 ms 固定节拍更新 MPU6050 航向角积分与双轮编码器 */
+    if ((uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
+    {
+        s_last_imu_tick = now;
+        if (Motion_IsImuOnline() != 0U)
+        {
+            (void)MPU6050_Update();
         }
+        Encoder_Update();
+        ctrl_10ms = 1U;
+    }
+
+    /* 1 ms 固定节拍采样五路灰度传感器 */
+    if ((uint32_t)(now - s_last_trk_tick) >= MISSION_TRACK_PERIOD_MS)
+    {
+        s_last_trk_tick = now;
+        track_tick      = 1U;
+        track_updated   = Track_Read();
+    }
+
+    dist = Mission_StateDistCm();
+
+    /* 按阶段范围分发调用 7 个阶段执行函数 */
+    if (s_state == MISSION_INIT_CALIB)
+    {
+        Mission_RunInitCalib(now, elapsed);
+    }
+    else if (s_state >= MISSION_T1_TO_MARK1 && s_state <= MISSION_T1_MERGE_MAIN)
+    {
+        Mission_RunTask1_GapAndArc(now, elapsed, dist, track_tick, track_updated);
+    }
+    else if (s_state >= MISSION_T2_TO_MARK2 && s_state <= MISSION_T2_TURN_MAIN)
+    {
+        Mission_RunTask2_Pentagon(now, elapsed, dist, track_tick, track_updated);
+    }
+    else if (s_state >= MISSION_T3_TO_MARK3 && s_state <= MISSION_T3_RING_ARC)
+    {
+        Mission_RunTask3_RingSelect(now, elapsed, dist, track_tick, track_updated);
+    }
+    else if (s_state >= MISSION_T4_TURN_DIAG && s_state <= MISSION_T4_CROSS_O_DASHED)
+    {
+        Mission_RunTask4_CrossO(now, elapsed, dist, track_tick, track_updated);
+    }
+    else if (s_state >= MISSION_T5_TURN_RETURN_ARC && s_state <= MISSION_T5_TO_START)
+    {
+        Mission_RunTask5_Return(now, elapsed, dist, track_tick, track_updated);
+    }
+    else
+    {
+        Mission_RunFinish(now);
     }
 
     /* 状态机更新完目标速度或停机标志后，在同一 10 ms 节拍立即执行双轮速度闭环输出 */
@@ -2287,588 +1822,4 @@ void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3)
 uint8_t Mission_GetExitNode(void)
 {
     return s_exit_node;
-}
-
-/* ======================== MPU6050 / I2C4 冒烟测试 ======================== */
-
-volatile uint8_t  g_imu_smoke_ok       = 0U;
-volatile uint8_t  g_imu_smoke_who_am_i = 0U;
-volatile float    g_imu_smoke_yaw_deg  = 0.0f;
-volatile float    g_imu_smoke_gz_dps   = 0.0f;
-volatile uint32_t g_imu_smoke_i2c_err  = 0U;
-
-typedef enum
-{
-    IMU_SMOKE_FAULT = 0,
-    IMU_SMOKE_HAND_TURN,
-    IMU_SMOKE_MOTOR_WAIT_START,
-    IMU_SMOKE_MOTOR_TURN_P90,
-    IMU_SMOKE_MOTOR_PAUSE_1,
-    IMU_SMOKE_MOTOR_TURN_0A,
-    IMU_SMOKE_MOTOR_PAUSE_2,
-    IMU_SMOKE_MOTOR_TURN_N90,
-    IMU_SMOKE_MOTOR_PAUSE_3,
-    IMU_SMOKE_MOTOR_TURN_0B,
-    IMU_SMOKE_MOTOR_DONE
-} ImuSmoke_State_t;
-
-static ImuSmoke_State_t s_smoke_state         = IMU_SMOKE_FAULT;
-static uint8_t          s_smoke_motor_enable  = 0U;
-static uint32_t         s_smoke_last_imu_tick = 0U;
-static uint32_t         s_smoke_state_tick    = 0U;
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-static uint32_t         s_smoke_last_print_tick = 0U;
-static uint8_t          s_smoke_i2c_found_cnt   = 0U;
-static uint8_t          s_smoke_fault_print_cnt = 0U;
-
-static void ImuSmoke_PrintI2cDiag(void)
-{
-    char buf[80];
-    uint32_t hal_err = HAL_I2C_GetError(&hi2c4);
-    unsigned int state = (unsigned int)HAL_I2C_GetState(&hi2c4);
-    unsigned int scl = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_6) == GPIO_PIN_SET) ? 1U : 0U;
-    unsigned int sda = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_7) == GPIO_PIN_SET) ? 1U : 0U;
-    uint8_t found = 0U;
-    int len;
-
-    len = snprintf(buf, sizeof(buf),
-                   "[IMU] DIAG hal_err=0x%02lX state=0x%02X scl=%u sda=%u\r\n",
-                   (unsigned long)hal_err,
-                   state,
-                   scl,
-                   sda);
-    ImuSmoke_UartSend(buf, len, sizeof(buf));
-
-    for (uint8_t addr = 0x08U; addr <= 0x77U; addr++)
-    {
-        if (HAL_I2C_IsDeviceReady(&hi2c4, (uint16_t)((uint16_t)addr << 1), 1U, 5U) == HAL_OK)
-        {
-            found++;
-            len = snprintf(buf, sizeof(buf),
-                           "[IMU] I2C4 found 0x%02X\r\n",
-                           (unsigned int)addr);
-            ImuSmoke_UartSend(buf, len, sizeof(buf));
-        }
-    }
-
-    s_smoke_i2c_found_cnt = found;
-    if (found == 0U)
-    {
-        len = snprintf(buf, sizeof(buf), "[IMU] I2C4 scan: none\r\n");
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-    }
-}
-#endif
-
-static void ImuSmoke_SyncTelemetry(void)
-{
-    MPU6050_Data_t  data;
-    MPU6050_Stats_t stats;
-
-    MPU6050_GetData(&data);
-    MPU6050_GetStats(&stats);
-
-    g_imu_smoke_yaw_deg = Mission_GetYaw();
-    g_imu_smoke_gz_dps  = data.gz_dps;
-    g_imu_smoke_i2c_err = stats.i2c_errors;
-    if (stats.who_am_i != 0U)
-    {
-        g_imu_smoke_who_am_i = stats.who_am_i;
-    }
-}
-
-static void ImuSmoke_EnterFault(uint32_t now)
-{
-    Motor_Stop();
-    g_imu_smoke_ok = 0U;
-    s_smoke_state  = IMU_SMOKE_FAULT;
-    s_led_tick     = now;
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    s_smoke_last_print_tick = now;
-    s_smoke_fault_print_cnt = 0U;
-#endif
-    Mission_LedSet(1U);
-}
-
-void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
-{
-    uint8_t  who_am_i = 0U;
-    uint32_t now;
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    char     buf[64];
-    int      len;
-#endif
-
-    Motor_Stop();
-    Mission_BuzzerSet(0U);
-
-    g_imu_smoke_ok       = 0U;
-    g_imu_smoke_who_am_i = 0U;
-    g_imu_smoke_yaw_deg  = 0.0f;
-    g_imu_smoke_gz_dps   = 0.0f;
-    g_imu_smoke_i2c_err  = 0U;
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    s_smoke_i2c_found_cnt   = 0U;
-    s_smoke_fault_print_cnt = 0U;
-#endif
-
-    s_smoke_motor_enable = (enable_motor_test != 0U) ? 1U : 0U;
-
-    if (MPU6050_ReadWhoAmI(&who_am_i) == HAL_OK)
-    {
-        g_imu_smoke_who_am_i = who_am_i;
-    }
-
-    if (MPU6050_Init() != HAL_OK)
-    {
-        ImuSmoke_SyncTelemetry();
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-        len = snprintf(buf, sizeof(buf),
-                       "[IMU] INIT FAIL who=0x%02X err=%lu\r\n",
-                       (unsigned int)g_imu_smoke_who_am_i,
-                       (unsigned long)g_imu_smoke_i2c_err);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-        ImuSmoke_PrintI2cDiag();
-#endif
-        ImuSmoke_EnterFault(HAL_GetTick());
-        return;
-    }
-
-    ImuSmoke_SyncTelemetry();
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    len = snprintf(buf, sizeof(buf),
-                   "[IMU] WHO_AM_I=0x%02X calibrating...\r\n",
-                   (unsigned int)g_imu_smoke_who_am_i);
-    ImuSmoke_UartSend(buf, len, sizeof(buf));
-#endif
-
-    /* 通信正常：PA12 LED 常亮，提示保持小车静止进行零偏校准 */
-    Mission_LedSet(1U);
-    if (MPU6050_CalibrateGyroZ(MISSION_CALIB_SAMPLES, MISSION_CALIB_INTERVAL_MS) != HAL_OK)
-    {
-        ImuSmoke_SyncTelemetry();
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-        len = snprintf(buf, sizeof(buf),
-                       "[IMU] CALIB FAIL err=%lu\r\n",
-                       (unsigned long)g_imu_smoke_i2c_err);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-        ImuSmoke_PrintI2cDiag();
-#endif
-        ImuSmoke_EnterFault(HAL_GetTick());
-        return;
-    }
-
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    {
-        ImuSmoke_Fix2_t bias_f = ImuSmoke_SplitFloat2(MPU6050_GetGyroZBias());
-        len = snprintf(buf, sizeof(buf),
-                       "[IMU] CALIB OK bias=%s%ld.%02ld dps\r\n",
-                       bias_f.sign, bias_f.whole, bias_f.frac);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-    }
-#endif
-
-    MPU6050_ResetYaw(0.0f);
-    g_imu_smoke_ok = 1U;
-
-    /* 校准完成：慢闪 3 下（200 ms 亮 / 200 ms 灭 × 3）提示“通信 + 校准 OK” */
-    Mission_LedSet(0U);
-    HAL_Delay(200U);
-    for (uint8_t i = 0U; i < 3U; i++)
-    {
-        Mission_LedSet(1U);
-        HAL_Delay(200U);
-        Mission_LedSet(0U);
-        HAL_Delay(200U);
-    }
-
-    /* 预读一帧建立在线时间戳并清零航向角 */
-    (void)MPU6050_Update();
-    MPU6050_ResetYaw(0.0f);
-    ImuSmoke_SyncTelemetry();
-
-    now = HAL_GetTick();
-    s_smoke_last_imu_tick = now;
-    s_smoke_state_tick    = now;
-    s_led_tick            = now;
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    s_smoke_last_print_tick = now;
-    s_smoke_fault_print_cnt = 0U;
-#endif
-    Motion_ResetTurn(now);
-
-    s_smoke_state = (s_smoke_motor_enable != 0U) ? IMU_SMOKE_MOTOR_WAIT_START : IMU_SMOKE_HAND_TURN;
-}
-
-void Mission_ImuSmokeTest_Step(void)
-{
-    uint32_t now = HAL_GetTick();
-    uint32_t elapsed = (uint32_t)(now - s_smoke_state_tick);
-
-    if (s_smoke_state == IMU_SMOKE_FAULT)
-    {
-        Motor_Stop();
-        Mission_LedBlink(now, 100U);
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-        if ((uint32_t)(now - s_smoke_last_print_tick) >= 500U)
-        {
-            char buf[96];
-            unsigned int scl = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_6) == GPIO_PIN_SET) ? 1U : 0U;
-            unsigned int sda = (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_7) == GPIO_PIN_SET) ? 1U : 0U;
-            int len;
-
-            s_smoke_last_print_tick = now;
-            len = snprintf(buf, sizeof(buf),
-                           "[IMU] FAULT who=0x%02X err=%lu hal_err=0x%02lX scl=%u sda=%u found=%u\r\n",
-                           (unsigned int)g_imu_smoke_who_am_i,
-                           (unsigned long)g_imu_smoke_i2c_err,
-                           (unsigned long)HAL_I2C_GetError(&hi2c4),
-                           scl,
-                           sda,
-                           (unsigned int)s_smoke_i2c_found_cnt);
-            ImuSmoke_UartSend(buf, len, sizeof(buf));
-
-            s_smoke_fault_print_cnt++;
-            if (s_smoke_fault_print_cnt >= 4U)
-            {
-                s_smoke_fault_print_cnt = 0U;
-                ImuSmoke_PrintI2cDiag();
-                s_smoke_last_print_tick = HAL_GetTick();
-            }
-        }
-#endif
-        return;
-    }
-
-    /* 10 ms 固定周期更新 IMU 并刷新全局观测变量 */
-    if ((uint32_t)(now - s_smoke_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
-    {
-        s_smoke_last_imu_tick = now;
-        (void)MPU6050_Update();
-        ImuSmoke_SyncTelemetry();
-    }
-
-    /* 运行中失联监测：连续 800 ms 无有效读数立即停机并急闪报警 */
-    if (MPU6050_IsOnline(800U) == 0U)
-    {
-        ImuSmoke_EnterFault(now);
-        return;
-    }
-
-#if (MISSION_IMU_SMOKE_PRINT_UART != 0U)
-    if ((uint32_t)(now - s_smoke_last_print_tick) >= MISSION_IMU_SMOKE_PRINT_PERIOD_MS)
-    {
-        char buf[96];
-        MPU6050_Stats_t stats;
-        ImuSmoke_Fix2_t yaw_f = ImuSmoke_SplitFloat2(g_imu_smoke_yaw_deg);
-        ImuSmoke_Fix2_t gz_f  = ImuSmoke_SplitFloat2(g_imu_smoke_gz_dps);
-        int len;
-
-        MPU6050_GetStats(&stats);
-        s_smoke_last_print_tick = now;
-        len = snprintf(buf, sizeof(buf),
-                       "[IMU] st=%u yaw=%s%ld.%02ld deg | gz=%s%ld.%02ld dps | err=%lu rec=%lu\r\n",
-                       (unsigned int)s_smoke_state,
-                       yaw_f.sign, yaw_f.whole, yaw_f.frac,
-                       gz_f.sign, gz_f.whole, gz_f.frac,
-                       (unsigned long)g_imu_smoke_i2c_err,
-                       (unsigned long)stats.bus_recoveries);
-        ImuSmoke_UartSend(buf, len, sizeof(buf));
-    }
-#endif
-
-    switch (s_smoke_state)
-    {
-        /* 模式 A：默认安全手转验证（电机全程不转） */
-        case IMU_SMOKE_HAND_TURN:
-        {
-            float yaw = g_imu_smoke_yaw_deg;
-
-            Motor_Stop();
-            if (yaw >= 45.0f)
-            {
-                /* 逆时针左转 ≥45°：PA12 常亮 */
-                Mission_LedSet(1U);
-            }
-            else if (yaw <= -45.0f)
-            {
-                /* 顺时针右转 ≥45°：双闪（80 亮 / 120 灭 / 80 亮 / 620 灭，周期 900 ms） */
-                uint32_t phase = elapsed % 900U;
-                uint8_t on = (phase < 80U || (phase >= 200U && phase < 280U)) ? 1U : 0U;
-                Mission_LedSet(on);
-            }
-            else
-            {
-                /* 零位附近：单闪心跳（80 亮 / 920 灭，周期 1000 ms） */
-                uint32_t phase = elapsed % 1000U;
-                Mission_LedSet((phase < 80U) ? 1U : 0U);
-            }
-            break;
-        }
-
-        /* 模式 B：落地闭环 ±90° 实测 */
-        case IMU_SMOKE_MOTOR_WAIT_START:
-        {
-            Motor_Stop();
-            Mission_LedSet(0U);
-            if (elapsed >= 1500U)
-            {
-                Motion_ResetTurn(now);
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_TURN_P90;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_TURN_P90:
-        {
-            if (Motion_TurnToHeading(90.0f, now) != 0U)
-            {
-                Motor_Stop();
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_1;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_PAUSE_1:
-        {
-            Motor_Stop();
-            if (elapsed >= 1000U)
-            {
-                Motion_ResetTurn(now);
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_TURN_0A;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_TURN_0A:
-        {
-            if (Motion_TurnToHeading(0.0f, now) != 0U)
-            {
-                Motor_Stop();
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_2;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_PAUSE_2:
-        {
-            Motor_Stop();
-            if (elapsed >= 1000U)
-            {
-                Motion_ResetTurn(now);
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_TURN_N90;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_TURN_N90:
-        {
-            if (Motion_TurnToHeading(-90.0f, now) != 0U)
-            {
-                Motor_Stop();
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_PAUSE_3;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_PAUSE_3:
-        {
-            Motor_Stop();
-            if (elapsed >= 1000U)
-            {
-                Motion_ResetTurn(now);
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_TURN_0B;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_TURN_0B:
-        {
-            if (Motion_TurnToHeading(0.0f, now) != 0U)
-            {
-                Motor_Stop();
-                Mission_LedSet(1U);
-                s_smoke_state_tick = now;
-                s_smoke_state = IMU_SMOKE_MOTOR_DONE;
-            }
-            break;
-        }
-
-        case IMU_SMOKE_MOTOR_DONE:
-        default:
-        {
-            Motor_Stop();
-            Mission_LedSet(1U);
-            break;
-        }
-    }
-}
-
-/* ======================== 五路循迹传感器串口冒烟测试 ======================== */
-
-static uint32_t s_trk_smoke_last_trk_tick   = 0U;
-static uint32_t s_trk_smoke_last_print_tick = 0U;
-
-void Mission_TrackSmokeTest_Init(void)
-{
-    static const char kBanner[] =
-        "[TRK] Track Smoke Test Start (Left->Right: S0=PD3 S1=PD0 S2=PD1 S3=PD2 S4=PD4, #=BLACK .=WHITE)\r\n";
-    uint32_t now;
-
-    Motor_Stop();
-    Track_ResetState();
-    Mission_LedSet(0U);
-
-    (void)HAL_UART_Transmit(&huart3,
-                            (uint8_t *)kBanner,
-                            (uint16_t)(sizeof(kBanner) - 1U),
-                            20U);
-
-    now = HAL_GetTick();
-    s_trk_smoke_last_trk_tick   = now;
-    s_trk_smoke_last_print_tick = now;
-}
-
-void Mission_TrackSmokeTest_Step(void)
-{
-    uint32_t now = HAL_GetTick();
-
-    /* 电机全程绝对不工作 */
-    Motor_Stop();
-
-    /* 1 ms 节拍更新循迹状态 */
-    if ((uint32_t)(now - s_trk_smoke_last_trk_tick) >= 1U)
-    {
-        s_trk_smoke_last_trk_tick = now;
-        (void)Track_Read();
-    }
-
-    /* PA12 LED 实时反映是否检测到黑线（任意一路压黑亮灯，全白灭灯） */
-    Mission_LedSet((Track_BlackCount() > 0U) ? 1U : 0U);
-
-    /* 每 100 ms 通过 USART3 打印 5 路实时状态 */
-    if ((uint32_t)(now - s_trk_smoke_last_print_tick) >= 100U)
-    {
-        uint8_t s0    = Track_IsSensorBlack(0U);
-        uint8_t s1    = Track_IsSensorBlack(1U);
-        uint8_t s2    = Track_IsSensorBlack(2U);
-        uint8_t s3    = Track_IsSensorBlack(3U);
-        uint8_t s4    = Track_IsSensorBlack(4U);
-        uint8_t cnt   = (uint8_t)(s0 + s1 + s2 + s3 + s4);
-        uint8_t cross = Track_CrossFlag;
-        char buf[128];
-        int len;
-
-        s_trk_smoke_last_print_tick = now;
-        len = snprintf(buf, sizeof(buf),
-                       "[TRK] [%c%c%c%c%c] S0:%u S1:%u S2:%u S3:%u S4:%u | cnt=%u err=%+d dir=%+d lost=%u cross=%u\r\n",
-                       (s0 != 0U) ? '#' : '.',
-                       (s1 != 0U) ? '#' : '.',
-                       (s2 != 0U) ? '#' : '.',
-                       (s3 != 0U) ? '#' : '.',
-                       (s4 != 0U) ? '#' : '.',
-                       (unsigned int)s0,
-                       (unsigned int)s1,
-                       (unsigned int)s2,
-                       (unsigned int)s3,
-                       (unsigned int)s4,
-                       (unsigned int)cnt,
-                       (int)Track_Error,
-                       (int)LastDirection,
-                       (unsigned int)Lost_Flag,
-                       (unsigned int)cross);
-        if (len > 0)
-        {
-            uint16_t tx_len = (len < (int)sizeof(buf)) ? (uint16_t)len : (uint16_t)(sizeof(buf) - 1U);
-            (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 20U);
-        }
-
-        if (cross != 0U)
-        {
-            Track_ClearCrossFlag();
-        }
-    }
-}
-
-/* ======================== 双轮编码器串口冒烟测试 ======================== */
-
-static uint32_t s_enc_smoke_last_upd_tick   = 0U;
-static uint32_t s_enc_smoke_last_print_tick = 0U;
-
-void Mission_EncSmokeTest_Init(void)
-{
-    static const char kBanner[] =
-        "[ENC] Encoder Smoke Test Start (Left=TIM3 PB4/PB5, Right=TIM4 PD12/PD13, Motors OFF)\r\n";
-    uint32_t now;
-
-    Motor_Stop();
-    Encoder_Init();
-    Mission_LedSet(0U);
-
-    (void)HAL_UART_Transmit(&huart3,
-                            (uint8_t *)kBanner,
-                            (uint16_t)(sizeof(kBanner) - 1U),
-                            20U);
-
-    now = HAL_GetTick();
-    s_enc_smoke_last_upd_tick   = now;
-    s_enc_smoke_last_print_tick = now;
-}
-
-void Mission_EncSmokeTest_Step(void)
-{
-    uint32_t now = HAL_GetTick();
-
-    /* 电机全程绝对禁转 */
-    Motor_Stop();
-
-    /* 10 ms 节拍采样双轮编码器，有转动时点亮 PA12 LED，静止时熄灭 */
-    if ((uint32_t)(now - s_enc_smoke_last_upd_tick) >= 10U)
-    {
-        Encoder_Data_t enc;
-
-        s_enc_smoke_last_upd_tick = now;
-        Encoder_Update();
-        Encoder_GetData(&enc);
-        Mission_LedSet((enc.left_delta != 0 || enc.right_delta != 0) ? 1U : 0U);
-    }
-
-    /* 每 150 ms 经 USART3 打印一行编码器实时数据（不用 %f） */
-    if ((uint32_t)(now - s_enc_smoke_last_print_tick) >= 150U)
-    {
-        Encoder_Data_t  enc;
-        ImuSmoke_Fix2_t dist_f;
-        long            l_cps;
-        long            r_cps;
-        char            buf[128];
-        int             len;
-
-        s_enc_smoke_last_print_tick = now;
-        Encoder_GetData(&enc);
-        dist_f = ImuSmoke_SplitFloat2(enc.dist_cm);
-        l_cps  = (long)(enc.left_cps + ((enc.left_cps >= 0.0f) ? 0.5f : -0.5f));
-        r_cps  = (long)(enc.right_cps + ((enc.right_cps >= 0.0f) ? 0.5f : -0.5f));
-
-        len = snprintf(buf, sizeof(buf),
-                       "[ENC] L_tot=%ld R_tot=%ld | dL=%d dR=%d | L_cps=%ld R_cps=%ld | dist=%s%ld.%02ld cm\r\n",
-                       (long)enc.left_total,
-                       (long)enc.right_total,
-                       (int)enc.left_delta,
-                       (int)enc.right_delta,
-                       l_cps,
-                       r_cps,
-                       dist_f.sign, dist_f.whole, dist_f.frac);
-        if (len > 0)
-        {
-            uint16_t tx_len = (len < (int)sizeof(buf)) ? (uint16_t)len : (uint16_t)(sizeof(buf) - 1U);
-            (void)HAL_UART_Transmit(&huart3, (uint8_t *)buf, tx_len, 20U);
-        }
-    }
 }
