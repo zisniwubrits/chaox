@@ -210,125 +210,90 @@ void Motion_RunSpeedLoop10ms(void)
     }
 }
 
-/* 1. 实线循迹（速度闭环 cm/s）：严格按中路 S2 压黑判据分层控速 + 脱线降速强回中 */
+/* 1. 实线循迹（速度闭环 cm/s）：严格按中路 S2 瞬时压黑控速 + 脱线停冲自动回正 */
 void Motion_FollowSolidSpeed(uint8_t track_updated, float base_cms)
 {
     if (track_updated != 0U || s_speed_ctrl_active == 0U)
     {
-        uint8_t mid_on  = (Track_ReadMiddleSensor() == 0U) ? 1U : 0U;
-        int16_t err     = Track_Error;
-        int16_t abs_err = (err < 0) ? (int16_t)(-err) : err;
+        uint8_t s0 = Track_IsSensorBlack(0U);
+        uint8_t s1 = Track_IsSensorBlack(1U);
+        uint8_t s2 = Track_IsSensorBlack(2U);
+        uint8_t s3 = Track_IsSensorBlack(3U);
+        uint8_t s4 = Track_IsSensorBlack(4U);
         float   left_cms;
         float   right_cms;
 
-        if (mid_on != 0U)
+        if (s2 != 0U)
         {
-            /* 仅当中路 S2 压在黑线上时，按全速 base_cms 平稳行进 */
-            if (abs_err == 0)
+            /* 中路 S2 压在黑线上：按 base_cms 平稳前行并微调锁死中心 */
+            if (s1 != 0U && s3 == 0U)
             {
+                /* 略偏右（线靠左）：温和左修 */
+                left_cms  = base_cms - 3.5f;
+                right_cms = base_cms + 3.5f;
+                if (left_cms < 0.0f)
+                {
+                    left_cms = 0.0f;
+                }
+            }
+            else if (s3 != 0U && s1 == 0U)
+            {
+                /* 略偏左（线靠右）：温和右修 */
+                left_cms  = base_cms + 3.5f;
+                right_cms = base_cms - 3.5f;
+                if (right_cms < 0.0f)
+                {
+                    right_cms = 0.0f;
+                }
+            }
+            else
+            {
+                /* 仅 S2 压黑或左右对称：陀螺仪防摆直行 */
                 float gz   = (s_imu_online != 0U) ? Motion_GetGyroZ() : 0.0f;
                 float damp = Motion_ClampF(0.06f * gz, -1.5f, 1.5f);
                 left_cms   = base_cms + damp;
                 right_cms  = base_cms - damp;
             }
-            else
-            {
-                float diff = (abs_err <= 2) ? 4.0f : 7.5f;
-
-                if (err > 0)
-                {
-                    /* 线在左侧 -> 左转（左慢右快） */
-                    left_cms  = base_cms - diff;
-                    right_cms = base_cms + diff;
-                }
-                else
-                {
-                    /* 线在右侧 -> 右转（左快右慢） */
-                    left_cms  = base_cms + diff;
-                    right_cms = base_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
-            }
         }
         else
         {
-            /* 中路 S2 已离开黑线：主动降速 + 强化回中差速，第一时间把 S2 拉回黑线正中 */
-            if (err == 0)
+            /* 中路 S2 脱离黑线：停止双轮前冲，立刻自动回正直到 S2 重新压黑 */
+            if (s1 != 0U && s3 == 0U)
             {
-                err     = (LastDirection < 0) ? -4 : 4;
-                abs_err = 4;
+                /* 线在左侧：单边左回正 */
+                left_cms  = 0.0f;
+                right_cms = 12.0f;
             }
-
-            if (abs_err <= 4)
+            else if (s3 != 0U && s1 == 0U)
             {
-                float ref_cms = base_cms * 0.75f;
-                float diff    = 9.0f;
-
-                if (err > 0)
-                {
-                    left_cms  = ref_cms - diff;
-                    right_cms = ref_cms + diff;
-                }
-                else
-                {
-                    left_cms  = ref_cms + diff;
-                    right_cms = ref_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
+                /* 线在右侧：单边右回正 */
+                left_cms  = 12.0f;
+                right_cms = 0.0f;
             }
-            else if (abs_err <= 8)
+            else if (s0 != 0U && s4 == 0U)
             {
-                float ref_cms = base_cms * 0.60f;
-                float diff    = 13.0f;
-
-                if (err > 0)
-                {
-                    left_cms  = ref_cms - diff;
-                    right_cms = ref_cms + diff;
-                }
-                else
-                {
-                    left_cms  = ref_cms + diff;
-                    right_cms = ref_cms - diff;
-                }
-
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
+                /* 线在最左侧（且 s1 == 0）：小半径原地左回正 */
+                left_cms  = -6.0f;
+                right_cms = 10.0f;
+            }
+            else if (s4 != 0U && s0 == 0U)
+            {
+                /* 线在最右侧（且 s3 == 0）：小半径原地右回正 */
+                left_cms  = 10.0f;
+                right_cms = -6.0f;
             }
             else
             {
-                /* 仅最外侧 S0 或 S4 压线：内轮 -2.0 cm/s，外轮 base_cms + 6.0 cm/s 强拉回中 */
-                if (err > 0)
+                /* 5 路瞬时全白（或对称杂点）：按 LastDirection 原地回正 */
+                if (LastDirection >= 0)
                 {
-                    left_cms  = -2.0f;
-                    right_cms = base_cms + 6.0f;
+                    left_cms  = -6.0f;
+                    right_cms = 10.0f;
                 }
                 else
                 {
-                    left_cms  = base_cms + 6.0f;
-                    right_cms = -2.0f;
+                    left_cms  = 10.0f;
+                    right_cms = -6.0f;
                 }
             }
         }
