@@ -31,7 +31,7 @@
 #include "mission.h"
 
 /* 双轮编码器串口冒烟测试开关：1u = 仅经 USART3 实时打印编码器数据且电机全程禁转；0u = 正常模式 */
-#define CHAOX_ENC_SMOKE_TEST    1u
+#define CHAOX_ENC_SMOKE_TEST    0u
 /* 无机械臂组赛题任务总开关：1u = 启用完整赛题任务状态机；0u = 回退到原有基础五路循迹状态机 */
 #define CHAOX_MISSION_ENABLE    1u
 /* 五路循迹传感器串口冒烟测试开关：1u = 仅经 USART3 实时打印五路状态且电机全程禁转；0u = 正常模式 */
