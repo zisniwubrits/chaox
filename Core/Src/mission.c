@@ -832,10 +832,10 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     s_line_hit_cnt = 0U;
                 }
             }
-            if ((ready && (s_line_hit_cnt >= 8U || turn >= 6.0f)) ||
-                (dist >= 12.0f && dir * Track_Error >= 4 && turn >= 5.0f) ||
+            if ((ready && !Lost_Flag && (s_line_hit_cnt >= 8U || turn >= 6.0f)) ||
+                (dist >= 12.0f && !Lost_Flag && dir * Track_Error >= 4 && turn >= 5.0f) ||
                 dist >= MISSION_T1_ARC_FEED_CM ||
-                turn >= 20.0f)
+                (!Lost_Flag && turn >= 20.0f))
             {
                 s_arc_committed = 1U;
             }
@@ -861,9 +861,15 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 s_rejoin_dist = dist;
                 Mission_EnterState(MISSION_T1_ALIGN_0, now);
             }
+            else if (Lost_Flag != 0U)
+            {
+                /* 尚未进入 R30 圆弧的 2 号水平段丢线：保持 0° 航向慢速直行找线，
+                 * 禁止落入 Motion_FollowSolidSpeed 触发无航向保底大差速原地打圈。 */
+                Motion_DriveHeadingSpeed(0.0f, MISSION_SPEED_ARC_SLOW_CMS);
+            }
             else
             {
-                float speed = (elapsed < MISSION_SOFT_TAKEOVER_MS || dist < 6.0f || Lost_Flag != 0U) ?
+                float speed = (elapsed < MISSION_SOFT_TAKEOVER_MS || dist < 6.0f) ?
                               MISSION_SPEED_ARC_SLOW_CMS :
                               (ready ? MISSION_SPEED_ARC_CMS : MISSION_SPEED_STRAIGHT_CMS);
                 /* 短白保留角速度阻尼，不强制拉回 0°。 */
