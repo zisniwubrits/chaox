@@ -99,6 +99,11 @@ extern "C" {
 /* 任务 1：起点 -> 1 号短横线 -> 断线端 -> 45° 空白区 -> 2/3 水平段 + R30 圆弧汇回主路 */
 #define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
 #define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
+#define MISSION_MARK1_WINDOW_CM            15.0f   /* 仅在首横线名义位置 ±15 cm 内启用细线补判 */
+#define MISSION_MARK1_WINDOW_MS            8U      /* 最近 8 ms 内至少 3 路各压黑两帧，且覆盖中线两侧 */
+#if MISSION_MARK1_WINDOW_MS < 2U || MISSION_MARK1_WINDOW_MS > 8U
+#error "MISSION_MARK1_WINDOW_MS must be 2..8"
+#endif
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
 #define MISSION_T1_GAP_TURN_DEG            45.0f   /* 任务一断线端穿越空白区转向角（deg，闭环里程 + IMU 标准 45°） */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */

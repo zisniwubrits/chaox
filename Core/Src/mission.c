@@ -100,6 +100,8 @@ static uint8_t         s_ret_subphase        = 0U;
 static uint32_t        s_ret_sub_tick        = 0U;
 static uint8_t         s_line_hit_cnt        = 0U;
 static uint8_t         s_bar_hit_cnt         = 0U;
+static uint8_t         s_mark1_history[5];
+static uint32_t        s_mark1_last_tick;
 static uint16_t        s_gap_white_cnt       = 0U;
 static uint16_t        s_diag_black_cnt      = 0U;
 static uint8_t         s_merge_phase         = 0U;
@@ -179,6 +181,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_ret_sub_tick        = now;
     s_line_hit_cnt        = 0U;
     s_bar_hit_cnt         = 0U;
+    s_mark1_last_tick     = now - MISSION_MARK1_WINDOW_MS;
     s_gap_white_cnt       = 0U;
     s_diag_black_cnt      = 0U;
     s_merge_phase         = 0U;
@@ -248,6 +251,46 @@ static uint8_t Mission_CheckCrossBar(uint8_t track_tick)
     }
 
     return (s_bar_hit_cnt >= 2U || Track_CrossFlag != 0U) ? 1U : 0U;
+}
+
+/* 首横线斜着掠过探头时，左右两侧可能先后见黑。每路保留最近几毫秒的命中位，
+ * 仅统计至少两路同时压黑的采样，避免把普通单路循迹扫过的轨迹拼成横线。 */
+static uint8_t Mission_CheckThinMark1(float dist, uint32_t now)
+{
+    uint32_t dt = now - s_mark1_last_tick;
+    uint8_t sample[5];
+    uint8_t count = 0U;
+    uint8_t confirmed = 0U;
+    uint8_t mask = 0U;
+
+    if (Mission_Fabs(dist - MISSION_DIST_START_TO_MARK1_CM) > MISSION_MARK1_WINDOW_CM)
+    {
+        s_mark1_last_tick = now - MISSION_MARK1_WINDOW_MS;
+        return 0U;
+    }
+
+    s_mark1_last_tick = now;
+    for (uint8_t i = 0U; i < 5U; ++i)
+    {
+        sample[i] = Track_IsSensorBlack(i);
+        count += sample[i];
+    }
+
+    for (uint8_t i = 0U; i < 5U; ++i)
+    {
+        /* 按实际时间移位，采样间断或状态刚切换时丢弃窗口外的旧命中。 */
+        uint32_t hits = (dt >= MISSION_MARK1_WINDOW_MS) ? 0U : ((uint32_t)s_mark1_history[i] << dt);
+        hits = (hits | ((count >= 2U) ? sample[i] : 0U)) & ((1U << MISSION_MARK1_WINDOW_MS) - 1U);
+        s_mark1_history[i] = (uint8_t)hits;
+        if ((hits & (hits - 1U)) != 0U) /* 至少两个不同采样时刻见黑 */
+        {
+            ++confirmed;
+            mask |= (uint8_t)(1U << i);
+        }
+    }
+
+    /* 至少包含 S0/S1 和 S3/S4 各一路，排除单侧连续三路压黑。 */
+    return (confirmed >= 3U && (mask & 0x03U) && (mask & 0x18U)) ? 1U : 0U;
 }
 
 /* 启动一次停车视觉识别 */
@@ -369,6 +412,10 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             else
             {
                 mark1_hit = Mission_CheckCrossBar(track_tick);
+                if (mark1_hit == 0U && track_tick != 0U)
+                {
+                    mark1_hit = Mission_CheckThinMark1(dist, now);
+                }
             }
 
             if (mark1_hit != 0U ||

@@ -22,10 +22,11 @@ static uint32_t s_turn_start_tick   = 0U;
 static uint32_t s_turn_settle_tick  = 0U;
 static uint8_t  s_turn_settling     = 0U;
 
-/* 弯道丢线与上一次在线状态记忆 */
-static uint32_t s_curve_lost_tick   = 0U;
-static int8_t   s_last_online_err   = 0;
-static uint32_t s_lost_search_tick  = 0U;
+/* 只在新灰度帧更新差速，避免主循环重复处理同一帧。 */
+static float    s_track_diff       = 0.0f;
+static int8_t   s_last_online_err  = 0;
+static uint8_t  s_line_lost        = 0U;
+static uint32_t s_lost_start_tick  = 0U;
 
 /* ======================== 内部工具函数 ======================== */
 
@@ -58,49 +59,6 @@ static int16_t Motion_ClampI16(int32_t val, int16_t lo, int16_t hi)
         return hi;
     }
     return (int16_t)val;
-}
-
-/* 计算瞬时 5 路加权位置误差：s0=+12, s1=+4, s2=0, s3=-4, s4=-12（多路压黑取均值） */
-static int8_t Motion_CalcInstantErr(uint8_t s0,
-                                    uint8_t s1,
-                                    uint8_t s2,
-                                    uint8_t s3,
-                                    uint8_t s4)
-{
-    int16_t sum = 0;
-    uint8_t cnt = 0U;
-
-    if (s0 != 0U)
-    {
-        sum += 12;
-        cnt++;
-    }
-    if (s1 != 0U)
-    {
-        sum += 4;
-        cnt++;
-    }
-    if (s2 != 0U)
-    {
-        cnt++;
-    }
-    if (s3 != 0U)
-    {
-        sum -= 4;
-        cnt++;
-    }
-    if (s4 != 0U)
-    {
-        sum -= 12;
-        cnt++;
-    }
-
-    if (cnt == 0U)
-    {
-        return 0;
-    }
-
-    return (int8_t)(sum / (int16_t)cnt);
 }
 
 /* ======================== 初始化与状态接口 ======================== */
@@ -168,23 +126,23 @@ void Motion_ResetTurn(uint32_t now)
 
 void Motion_ResetCurveLost(void)
 {
-    s_curve_lost_tick  = 0U;
-    s_last_online_err  = 0;
-    s_lost_search_tick = 0U;
+    s_track_diff      = 0.0f;
+    s_last_online_err = 0;
+    s_line_lost       = 0U;
 }
 
 void Motion_UpdateOnlineMemory(void)
 {
-    uint8_t s0 = Track_IsSensorBlack(0U);
-    uint8_t s1 = Track_IsSensorBlack(1U);
-    uint8_t s2 = Track_IsSensorBlack(2U);
-    uint8_t s3 = Track_IsSensorBlack(3U);
-    uint8_t s4 = Track_IsSensorBlack(4U);
-
-    if ((s0 | s1 | s2 | s3 | s4) != 0U)
+    if (Lost_Flag == 0U)
     {
-        s_last_online_err  = Motion_CalcInstantErr(s0, s1, s2, s3, s4);
-        s_lost_search_tick = 0U;
+        /* 复用 track.c 的五帧滞回与孤立点过滤。宽黑时不沿用先前偏差。 */
+        s_last_online_err = (Track_BlackCount() >= 3U) ? 0 : Track_Error;
+        s_line_lost = 0U;
+    }
+    else if (s_line_lost == 0U)
+    {
+        s_lost_start_tick = HAL_GetTick();
+        s_line_lost = 1U;
     }
 }
 
@@ -231,7 +189,8 @@ void Motion_RunSpeedLoop10ms(void)
                                     MISSION_SPD_INT_LIMIT);
         out_l = ff_l + (MISSION_SPD_KP * err_l) + s_spd_int_l;
 
-        if (out_l >= 0.0f)
+        /* 过速时只允许减至零，只有明确给出负目标才允许倒车。 */
+        if (s_target_l_cms > 0.0f)
         {
             LeftMotor(Motion_ClampI16((int32_t)(out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
         }
@@ -261,7 +220,7 @@ void Motion_RunSpeedLoop10ms(void)
                                     MISSION_SPD_INT_LIMIT);
         out_r = ff_r + (MISSION_SPD_KP * err_r) + s_spd_int_r;
 
-        if (out_r >= 0.0f)
+        if (s_target_r_cms > 0.0f)
         {
             RightMotor(Motion_ClampI16((int32_t)(out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
         }
@@ -272,147 +231,74 @@ void Motion_RunSpeedLoop10ms(void)
     }
 }
 
-/* 1. 实线循迹（速度闭环 cm/s）：严格按中路 S2 瞬时压黑控速 + 丢线按上一次在线状态优先找线 */
+/* 1. 实线、带航向保底的直道和弧道共用同一组温和差速。 */
+static void Motion_FollowLine(uint8_t track_updated, float base_cms,
+                              const float *fallback_yaw, int8_t curve_dir,
+                              uint32_t curve_elapsed)
+{
+    if (track_updated == 0U && s_speed_ctrl_active != 0U)
+    {
+        return;
+    }
+
+    Motion_UpdateOnlineMemory();
+    float diff = 0.0f;
+    float speed = base_cms;
+    uint8_t imu_ok = s_imu_online && MPU6050_IsOnline(60U);
+    float gz = imu_ok ? Motion_GetGyroZ() : 0.0f;
+
+    if (s_line_lost == 0U)
+    {
+        /* 相邻双灯、内侧单灯、外侧单灯对应每轮修正 2、4、6 cm/s。
+         * 近中线恢复原先的角速度阻尼，外灯不再令内轮反转。 */
+        diff = Motion_ClampF((float)s_last_online_err, -6.0f, 6.0f);
+        if (curve_elapsed < MISSION_ARC_LOCK_MS && curve_dir * s_last_online_err <= -8)
+        {
+            diff = 0.0f;
+        }
+        if (diff == 0.0f)
+        {
+            diff = Motion_ClampF(-0.06f * gz, -1.5f, 1.5f);
+        }
+    }
+    else
+    {
+        uint32_t lost_ms = HAL_GetTick() - s_lost_start_tick;
+        /* 先保速越过细线漏检，连续白底 80~180 ms 逐渐减到七成速度。 */
+        float slow = Motion_ClampF(((float)lost_ms - 80.0f) / 100.0f, 0.0f, 1.0f);
+        speed *= 1.0f - 0.3f * slow;
+        if (curve_dir != 0)
+        {
+            /* 沿已知弯向小差速追线，250~450 ms 淡出，避免无限转圈。 */
+            float fade = Motion_ClampF((450.0f - (float)lost_ms) / 200.0f, 0.0f, 1.0f);
+            diff = 3.0f * (float)curve_dir * fade;
+        }
+        else if (imu_ok)
+        {
+            float err = (fallback_yaw != NULL)
+                        ? MPU6050_AngleDiff(*fallback_yaw, Motion_GetYawWrapped()) : 0.0f;
+            diff = Motion_ClampF(0.30f * err - 0.04f * gz, -3.0f, 3.0f);
+        }
+    }
+
+    /* 每个 1 ms 帧向目标差速靠近 20%，不因短暂跳灯突然甩头。 */
+    s_track_diff += 0.2f * (diff - s_track_diff);
+    float trim = Motion_ClampF(s_track_diff, -speed, speed);
+    /* 超出微调档后随差速逐步降均速。偏一格起外轮不超过巡航速度，
+     * 低速弯道仍给内轮至少 3 cm/s 的正向目标。 */
+    float reduction = Motion_ClampF(2.0f * (Motion_Fabs(trim) - 2.0f),
+                                    0.0f, Motion_Fabs(trim));
+    float floor_cms = Motion_Fabs(trim) + 3.0f;
+    if (speed > floor_cms)
+    {
+        speed = Motion_ClampF(speed - reduction, floor_cms, speed);
+    }
+    Motion_SetTargetSpeed(speed - trim, speed + trim);
+}
+
 void Motion_FollowSolidSpeed(uint8_t track_updated, float base_cms)
 {
-    if (track_updated != 0U || s_speed_ctrl_active == 0U)
-    {
-        uint8_t s0        = Track_IsSensorBlack(0U);
-        uint8_t s1        = Track_IsSensorBlack(1U);
-        uint8_t s2        = Track_IsSensorBlack(2U);
-        uint8_t s3        = Track_IsSensorBlack(3U);
-        uint8_t s4        = Track_IsSensorBlack(4U);
-        uint8_t any_black = (uint8_t)(s0 | s1 | s2 | s3 | s4);
-        float   left_cms;
-        float   right_cms;
-
-        if (any_black != 0U)
-        {
-            s_last_online_err  = Motion_CalcInstantErr(s0, s1, s2, s3, s4);
-            s_lost_search_tick = 0U;
-        }
-
-        if (s2 != 0U)
-        {
-            /* 中路 S2 压在黑线上：循迹占绝对主导，更快收拢回 S2 正中 */
-            if (s1 != 0U && s3 == 0U)
-            {
-                /* 略偏右（线靠左）：加快左修收拢回 S2 正中 */
-                left_cms  = base_cms - 4.5f;
-                right_cms = base_cms + 4.5f;
-                if (left_cms < 0.0f)
-                {
-                    left_cms = 0.0f;
-                }
-            }
-            else if (s3 != 0U && s1 == 0U)
-            {
-                /* 略偏左（线靠右）：加快右修收拢回 S2 正中 */
-                left_cms  = base_cms + 4.5f;
-                right_cms = base_cms - 4.5f;
-                if (right_cms < 0.0f)
-                {
-                    right_cms = 0.0f;
-                }
-            }
-            else
-            {
-                /* 仅 S2 压黑或左右对称：轻陀螺仪阻尼直行（循迹绝对主导） */
-                float gz   = (s_imu_online != 0U) ? Motion_GetGyroZ() : 0.0f;
-                float damp = Motion_ClampF(0.03f * gz, -1.0f, 1.0f);
-                left_cms   = base_cms + damp;
-                right_cms  = base_cms - damp;
-            }
-        }
-        else if (any_black != 0U)
-        {
-            /* 中路 S2 脱离黑线但旁路压黑：停止双轮前冲，强回中直到 S2 重新压黑 */
-            if (s1 != 0U && s3 == 0U)
-            {
-                /* 线在左侧：单边强左回中 */
-                left_cms  = 0.0f;
-                right_cms = 13.0f;
-            }
-            else if (s3 != 0U && s1 == 0U)
-            {
-                /* 线在右侧：单边强右回中 */
-                left_cms  = 13.0f;
-                right_cms = 0.0f;
-            }
-            else if (s0 != 0U && s4 == 0U)
-            {
-                /* 线在最左侧（且 s1 == 0）：小半径原地左回中 */
-                left_cms  = -6.0f;
-                right_cms = 11.0f;
-            }
-            else if (s4 != 0U && s0 == 0U)
-            {
-                /* 线在最右侧（且 s3 == 0）：小半径原地右回中 */
-                left_cms  = 11.0f;
-                right_cms = -6.0f;
-            }
-            else
-            {
-                /* 旁路对称压黑（无 S2）：平稳直行通过 */
-                left_cms  = base_cms;
-                right_cms = base_cms;
-            }
-        }
-        else
-        {
-            /* 5 路全白丢线：优先寻找上一次在线上时的状态，超过 450 ms 有界切慢速直行寻线 */
-            uint32_t now = HAL_GetTick();
-            uint32_t lost_ms;
-
-            if (s_lost_search_tick == 0U)
-            {
-                s_lost_search_tick = (now == 0U) ? 1U : now;
-            }
-            lost_ms = (uint32_t)(now - s_lost_search_tick);
-
-            if (lost_ms <= 450U)
-            {
-                if (s_last_online_err > 0)
-                {
-                    /* 上次在线在左侧 S0/S1：原地左找线 */
-                    left_cms  = -6.0f;
-                    right_cms = 11.0f;
-                }
-                else if (s_last_online_err < 0)
-                {
-                    /* 上次在线在右侧 S3/S4：原地右找线 */
-                    left_cms  = 11.0f;
-                    right_cms = -6.0f;
-                }
-                else if (lost_ms < 50U)
-                {
-                    /* 上次正中 S2 突然全白前 50 ms 保持直行，保护 35 ms 真断线端确认不被倒车打断 */
-                    left_cms  = base_cms;
-                    right_cms = base_cms;
-                }
-                else if (lost_ms <= 400U)
-                {
-                    /* 超过 50 ms 仍全白：轻柔后退找线（最多 350 ms，见黑即停） */
-                    left_cms  = -8.0f;
-                    right_cms = -8.0f;
-                }
-                else
-                {
-                    /* 后退满 350 ms 仍未见线：切慢速直行寻线 */
-                    left_cms  = base_cms * 0.7f;
-                    right_cms = base_cms * 0.7f;
-                }
-            }
-            else
-            {
-                /* 超过 450 ms 有界保护：绝不无限原地打转，切慢速直行寻线 */
-                left_cms  = base_cms * 0.7f;
-                right_cms = base_cms * 0.7f;
-            }
-        }
-
-        Motion_SetTargetSpeed(left_cms, right_cms);
-    }
+    Motion_FollowLine(track_updated, base_cms, NULL, 0, 0U);
 }
 
 /* 2. IMU 航向闭环直行（速度闭环 cm/s，用于空白穿越、路口对齐、直穿路口、丢线保底） */
@@ -426,22 +312,12 @@ void Motion_DriveHeadingSpeed(float target_yaw, float base_cms)
     Motion_SetTargetSpeed(base_cms - diff, base_cms + diff);
 }
 
-/* 辅助：实线循迹（速度闭环）+ 丢线前 450 ms 优先找回上一次在线状态，超时才切 IMU 保底 */
+/* 丢线即用可用的 IMU 温和保向，不等待 450 ms，也不倒车。 */
 void Motion_FollowSolidWithFallbackSpeed(float fallback_yaw,
                                          uint8_t track_updated,
                                          float base_cms)
 {
-    if (Track_IsAllWhite() != 0U && s_lost_search_tick != 0U)
-    {
-        uint32_t lost_ms = (uint32_t)(HAL_GetTick() - s_lost_search_tick);
-        if (lost_ms > 450U)
-        {
-            Motion_DriveHeadingSpeed(fallback_yaw, base_cms);
-            return;
-        }
-    }
-
-    Motion_FollowSolidSpeed(track_updated, base_cms);
+    Motion_FollowLine(track_updated, base_cms, &fallback_yaw, 0, 0U);
 }
 
 /* 3. 虚线循迹（速度闭环 cm/s）：全白/丢线无缝切 IMU 定航向直行，压黑走实线循迹 */
@@ -457,65 +333,13 @@ void Motion_FollowDashed(float target_yaw, uint8_t track_updated)
     }
 }
 
-/* 辅助：弯道专用实线循迹（压线期纯循迹主导，丢线前 450 ms 优先按上次在线位置找线，超时慢速直行寻线） */
+/* 弯道按地图预期方向有界追线。 */
 void Motion_FollowCurve(uint8_t track_updated,
                         int8_t expected_dir,
                         uint32_t state_elapsed,
                         float base_cms)
 {
-    (void)state_elapsed;
-
-    if (Track_IsAllWhite() == 0U)
-    {
-        s_curve_lost_tick = 0U;
-        Motion_FollowSolidSpeed(track_updated, base_cms);
-        return;
-    }
-
-    uint32_t now = HAL_GetTick();
-    if (s_curve_lost_tick == 0U)
-    {
-        s_curve_lost_tick = (now == 0U) ? 1U : now;
-    }
-
-    uint32_t lost_elapsed = (uint32_t)(now - s_curve_lost_tick);
-
-    if (lost_elapsed <= 450U)
-    {
-        /* 前 450 ms：优先按 s_last_online_err（非 0 时寻找上一次在线状态），仅当为 0 时用 expected_dir */
-        int8_t dir;
-
-        if (s_last_online_err > 0)
-        {
-            dir = 1;
-        }
-        else if (s_last_online_err < 0)
-        {
-            dir = -1;
-        }
-        else if (expected_dir != 0)
-        {
-            dir = (expected_dir > 0) ? 1 : -1;
-        }
-        else
-        {
-            dir = (LastDirection >= 0) ? 1 : -1;
-        }
-
-        if (dir > 0)
-        {
-            Motion_SetTargetSpeed(-6.0f, 11.0f);
-        }
-        else
-        {
-            Motion_SetTargetSpeed(11.0f, -6.0f);
-        }
-    }
-    else
-    {
-        /* 超过 450 ms 有界保护：切慢速直行寻线，杜绝原地绕圈 */
-        Motion_SetTargetSpeed(base_cms * 0.7f, base_cms * 0.7f);
-    }
+    Motion_FollowLine(track_updated, base_cms, NULL, expected_dir, state_elapsed);
 }
 
 /* 4. IMU 闭环原地转向核心：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停（支持指定最大 PWM） */
