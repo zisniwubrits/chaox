@@ -110,6 +110,20 @@ extern "C" {
 #define MISSION_DIST_GAP_MIN_CM            8.0f    /* 空白区盲走最小门控（8 cm 足够离开断线端，绝不屏蔽 2/3 号线） */
 #define MISSION_DIST_GAP_MAX_CM            48.0f   /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
+/* 任务一专用。先降速抑制接线惯性，前移量单独标定，不影响返程。 */
+#define MISSION_T1_REJOIN_CM               3.5f
+#define MISSION_T1_SCAN_DEG                32.0f   /* 双侧扫线范围，转向器本身有 5° 容差 */
+#define MISSION_T1_CAPTURE_DEG             28.0f
+#define MISSION_T1_CAPTURE_FRAMES          16U     /* 连续覆盖至少一次 IMU 采样周期 */
+#define MISSION_T1_SEARCH_MS               4500U
+#define MISSION_T1_RETRY_WHITE_MS          120U
+#define MISSION_T1_ARC_PREP_CM             23.0f
+#define MISSION_T1_ARC_FEED_CM             (MISSION_DIST_BRANCH_HORIZ_CM - MISSION_PIVOT_ALIGN_CM)
+#define MISSION_T1_ARC_DIFF_CMS            2.8f    /* R30，初估轮距约 13 cm */
+#define MISSION_T1_ARC_LOST_MS             650U
+#define MISSION_T1_ARC_TIMEOUT_MS          13000U
+#define MISSION_T1_MERGE_MIN_CM            52.0f
+
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路多路压黑检测 */
