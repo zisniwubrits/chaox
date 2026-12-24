@@ -40,6 +40,15 @@ if(NOT CHAOX_MOTOR_DISABLE MATCHES "^[01]$")
     message(FATAL_ERROR "CHAOX_MOTOR_DISABLE 只能是 0 或 1，当前值: '${CHAOX_MOTOR_DISABLE}'")
 endif()
 
+# 无视觉组按赛题三处数字选路，保持与 flash.py 的电机开关独立。
+set(CHAOX_ROUTE "246" CACHE STRING "无视觉路线 [23][45][6789]")
+if(NOT CHAOX_ROUTE MATCHES "^[23][45][6789]$")
+    message(FATAL_ERROR "CHAOX_ROUTE 应为 [23][45][6789]，当前值 ${CHAOX_ROUTE}")
+endif()
+message(STATUS "CHAOX_ROUTE=${CHAOX_ROUTE}")
+set_source_files_properties(Core/Src/mission.c PROPERTIES
+    COMPILE_DEFINITIONS "CHAOX_ROUTE=${CHAOX_ROUTE}")
+
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 

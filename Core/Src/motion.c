@@ -8,6 +8,7 @@
 
 /* ======================== 模块内部状态 ======================== */
 
+static uint32_t s_left_ok_tick, s_right_ok_tick;
 static uint8_t  s_imu_online        = 0U;
 
 /* 双轮独立速度闭环 PI 控制状态（10 ms 周期） */
@@ -196,12 +197,31 @@ void Motion_SetTargetSpeed(float left_cms, float right_cms)
         return;
     }
 
+    if (!s_speed_ctrl_active)
+    {
+        s_left_ok_tick = s_right_ok_tick = HAL_GetTick();
+    }
     s_target_l_cms      = left_cms;
     s_target_r_cms      = right_cms;
     s_speed_ctrl_active = 1U;
 }
 
 /* ======================== 非阻塞运动原语（双轮速度闭环 + IMU） ======================== */
+
+/* 单轮持续有速度指令但无同向反馈时，不能仅靠两轮平均里程判断车在前进。
+ * 原地转向由 IMU 单独监控，低速内轮和短时反转不计堵转。 */
+uint8_t Motion_WheelStalled(uint32_t now)
+{
+    if (!s_speed_ctrl_active) return 0U;
+    if (Motion_Fabs(s_target_l_cms) < 5.0f ||
+        s_target_l_cms * Encoder_GetLeftSpeedCms() > 0.0f)
+        s_left_ok_tick = now;
+    if (Motion_Fabs(s_target_r_cms) < 5.0f ||
+        s_target_r_cms * Encoder_GetRightSpeedCms() > 0.0f)
+        s_right_ok_tick = now;
+    return (now - s_left_ok_tick >= MISSION_WHEEL_STALL_MS ||
+            now - s_right_ok_tick >= MISSION_WHEEL_STALL_MS);
+}
 
 /* 0. 双轮独立速度闭环 PI 执行器（每 10 ms 在 Encoder_Update() 与状态机之后运行） */
 void Motion_RunSpeedLoop10ms(void)
@@ -529,11 +549,11 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
     if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
     {
         Motion_StopAll();
-        return 1U;
+        return 0U;
     }
 
     /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
-    if (MPU6050_IsOnline(60U) == 0U)
+    if (MPU6050_IsOnline(MISSION_IMU_STALE_MS) == 0U)
     {
         Motion_StopAll();
         return 0U;

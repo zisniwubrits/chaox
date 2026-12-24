@@ -60,8 +60,29 @@ typedef enum
     MISSION_T5_ALIGN_180,         /* 接上主路后回正 180° */
     MISSION_T5_TO_START,          /* 沿 60 cm 起点段直行回 1 号起点 */
 
-    MISSION_FINISH                /* 永久停稳 + PA12 LED 规律闪烁提示 */
+    MISSION_FINISH,               /* 永久停稳 + PA12 LED 规律闪烁提示 */
+    MISSION_ALIGN_NODE,           /* 从探头触线位置前移到旋转中心 */
+    MISSION_RETURN_T_TURN,
+    MISSION_RETURN_R30,
+    MISSION_RETURN_STRAIGHT,
+    MISSION_STOPPING,
+    MISSION_FAULT
 } Mission_State_t;
+
+typedef enum
+{
+    MISSION_OK = 0,
+    MISSION_ERR_IMU,
+    MISSION_ERR_STALL,
+    MISSION_ERR_LINE,
+    MISSION_ERR_TURN,
+    MISSION_ERR_NODE,
+    MISSION_ERR_TIMEOUT,
+    MISSION_ERR_VISION
+} Mission_Fault_t;
+
+Mission_Fault_t Mission_GetFault(void);
+Mission_State_t Mission_GetFaultState(void);
 
 /* 初始化视觉串口、MPU6050 零偏校准与任务状态机（在 while(1) 前调用一次） */
 void Mission_Init(void);

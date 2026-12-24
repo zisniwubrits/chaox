@@ -27,26 +27,11 @@ extern "C" {
 
 /* 厘米级精确圆心对齐宏（取代电池相关的毫秒盲猜） */
 #define MISSION_GAP_PIVOT_ALIGN_CM         9.5f    /* 断线端对齐靠后圆心前移距离（cm） */
-#define MISSION_GAP_REJOIN_ADVANCE_CM      3.5f    /* 空白区见 2/3 号线后微前移对齐距离（cm） */
+#define MISSION_GAP_REJOIN_ADVANCE_CM      9.5f    /* 空白区见 2/3 号线后微前移对齐距离（cm） */
 #define MISSION_PIVOT_ALIGN_CM             9.5f    /* 十字路口对齐靠后圆心前移距离（cm） */
-#define MISSION_PENT_CORNER_ALIGN_CM       6.0f    /* 正五边形 72° 拐角对齐圆心前移距离（cm） */
 
-#define MISSION_BASE_SPEED                 405     /* 兼容保留：巡航/对正基准 PWM */
-#define MISSION_SLOW_SPEED                 405     /* 兼容保留：空白区/精细段直行 PWM */
-#define MISSION_TRACK_STRAIGHT_BASE_PWM    385     /* 兼容保留：循迹直行慢速滚动基准 PWM */
-#define MISSION_TRACK_KICK_MS              80U     /* 兼容保留：起步轻推时长（ms） */
-#define MISSION_ARC_BASE_PWM               375     /* 兼容保留：圆弧内慢速滚动基准 PWM */
-#define MISSION_ARC_SLOW_OUTER_PWM         435     /* 兼容保留：圆弧末端降速外轮上限 */
-#define MISSION_ARC_CRUISE_OUTER_PWM       445     /* 兼容保留：圆弧全程巡航外轮上限 */
 #define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
 #define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
-#define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
-#define MISSION_MERGE_PIVOT_PWM            470     /* 交界处单侧前进直角转弯 PWM */
-#define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
-
-/* 宽时间兜底保护换算（cm -> ms，里程计为主门控、本宏仅作防卡死兜底） */
-#define MISSION_SPEED_CM_PER_S             28.0f
-#define MISSION_CM_TO_MS(cm)               ((uint32_t)((((float)(cm)) * 1000.0f) / (MISSION_SPEED_CM_PER_S)))
 
 /* ======================== 2. IMU 与航向控制参数 ======================== */
 #define MISSION_IMU_PERIOD_MS              10U     /* MPU6050 航向角积分更新周期（ms，100 Hz） */
@@ -55,14 +40,6 @@ extern "C" {
 /* 航向角方向符号：+1.0f 表示逆时针（左转）为正；若 MPU6050 倒装则改为 -1.0f */
 #define MISSION_YAW_SIGN                   (1.0f)
 
-/* 定航向直行 P 控制参数 */
-#define MISSION_YAW_HOLD_KP                8.0f    /* 航向保持比例增益（PWM / deg） */
-#define MISSION_YAW_HOLD_MAX_DIFF          220     /* 定航向直行左右轮最大差速幅值（PWM） */
-
-/* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
-#define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
-#define MISSION_ALIGN0_EARLY_YAW_DEG       22.0f   /* 回正 0° 时航向进入 ±22° 内启用中路见线提前交接 */
-#define MISSION_PENT_EARLY_YAW_DEG         12.0f   /* 正五边形 72° 拐角专用收窄提前见线窗（deg） */
 #define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
 #define MISSION_SOFT_TAKEOVER_MS           160U    /* 转向切回直道后前 160 ms 软接管限速 */
 
@@ -82,7 +59,7 @@ extern "C" {
 #define MISSION_CALIB_LED_PERIOD_MS        80U     /* 校准/等待发车期间 PA12 快闪半周期（ms） */
 
 /* ======================== 3. 视觉识别参数 ======================== */
-#define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉测试模式（跳过 USART3，短停后直接使用预设数字） */
+#define MISSION_NO_VISION_MODE             1U      /* 1U = 无视觉模式（跳过视觉协议，短停后直接使用预设数字） */
 #define MISSION_NO_VISION_PAUSE_MS         1000U   /* 无视觉模式下在 1/2/3 号短横线处停车模拟识别时长（ms） */
 #define MISSION_STOP_AFTER_TASK1           0U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
 #define MISSION_STOP_AFTER_TASK2           0U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
@@ -90,66 +67,78 @@ extern "C" {
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
-/* 调试/超时兜底默认数字（视觉离线或超时时启用，防止赛中永久停滞） */
-#define MISSION_FALLBACK_D1                2U      /* 阶段 1 默认数字（合法集合 {2, 3}） */
-#define MISSION_FALLBACK_D2                4U      /* 阶段 2 默认数字（合法集合 {4, 5}） */
-#define MISSION_FALLBACK_D3                6U      /* 阶段 3 默认数字（合法集合 {6, 7, 8, 9}） */
+/* 无视觉比赛路线，亦可用 cmake --preset Debug -DCHAOX_ROUTE=359 指定。 */
+#ifndef CHAOX_ROUTE
+#define CHAOX_ROUTE 246
+#endif
+#define MISSION_FALLBACK_D1 (CHAOX_ROUTE / 100U)
+#define MISSION_FALLBACK_D2 ((CHAOX_ROUTE / 10U) % 10U)
+#define MISSION_FALLBACK_D3 (CHAOX_ROUTE % 10U)
+#if MISSION_FALLBACK_D1 < 2 || MISSION_FALLBACK_D1 > 3 || \
+    MISSION_FALLBACK_D2 < 4 || MISSION_FALLBACK_D2 > 5 || MISSION_FALLBACK_D3 < 6
+#error "Expected route [23][45][6789]"
+#endif
+
+/* 按传感器排到旋转中心的距离换算见线时的轴心位置。 */
+#define MISSION_R30_ARC_CM                  47.12f
+#define MISSION_DIST_MERGE_TO_MARK2_CM      43.2f
+#define MISSION_MARK_WINDOW_CM              12.0f
+#define MISSION_ARC_TOL_CM                  7.0f
+#define MISSION_CORNER_WINDOW_CM            5.0f
+#define MISSION_LINE_LOST_MS                700U
+#define MISSION_WHEEL_STALL_MS              600U
+#define MISSION_NO_PROGRESS_MS              1200U
+#define MISSION_DRIVE_TIMEOUT_MS            20000U
+#define MISSION_IMU_STALE_MS                60U
+#define MISSION_SETTLE_MS                   300U
+#define MISSION_FINISH_SPEED_CMS            1.0f
 
 /* ======================== 4. 场地几何尺寸宏（单位 cm） ======================== */
 /* 任务 1：起点 -> 1 号短横线 -> 断线端 -> 45° 空白区 -> 2/3 水平段 + R30 圆弧汇回主路 */
 #define MISSION_DIST_START_TO_MARK1_CM     45.0f   /* 1 号起点到 1 号短横线距离 */
-#define MISSION_DIST_START_TO_MARK1_MIN_CM 5.0f    /* 1 号短横线检测最小门控距离（约 180 ms，仅防起步瞬间抖动） */
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
 #define MISSION_T1_GAP_TURN_DEG            45.0f   /* 任务一断线端穿越空白区转向角（deg，闭环里程 + IMU 标准 45°） */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
-#define MISSION_DIST_GAP_MIN_CM            8.0f    /* 空白区盲走最小门控（8 cm 足够离开断线端，绝不屏蔽 2/3 号线） */
-#define MISSION_DIST_GAP_MAX_CM            48.0f   /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
+#define MISSION_DIST_GAP_MIN_CM            (MISSION_DIST_GAP_CM - 19.0f) /* 45 cm 空白段扣除探头前伸与误差裕量 */
+#define MISSION_DIST_GAP_MAX_CM            (MISSION_DIST_GAP_CM + 3.0f) /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
-#define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路多路压黑检测 */
-#define MISSION_ARC_FORCE_YAW_DEG          65.0f   /* R30 圆弧转角达到 ±65° 强制进入直角弯汇入主路 */
-#define MISSION_MERGE_BRAKE_MS             60U     /* 出弧触发汇入后先 60 ms 短刹车消惯性 */
-#define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
-#define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
+#define MISSION_ARC_FORCE_YAW_DEG          65.0f   /* R30 圆弧转角达到 ±65° 且里程到位时允许汇入主路 */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 2.5f   /* 汇入主路 0° 后到 2 号短横线最小门控距离（约 90 ms，仅清出交界口） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 60.0f  /* 汇入主路 0° 后找 2 号短横线最大保护距离 */
 
 /* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
 #define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
-#define MISSION_PIVOT_ALIGN_MS             280U    /* 路口停车后轴心对齐前移时间（ms，与实测靠后圆心对齐一致） */
 #define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
 #define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */
 #define MISSION_PENT_EDGE_COUNT            5U      /* 正五边形边数 */
 #define MISSION_PENT_WHITE_CONFIRM_MS      25U     /* 正五边形 72° 拐角冲出直线边后连续全白确认时长（ms） */
-#define MISSION_PENT_CORNER_ALIGN_MS       180U    /* 正五边形拐角检测到后短前移对齐靠后圆心时长（ms） */
 
 /* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R50 圆环弧 -> 100 cm 虚线斜线穿 O */
 #define MISSION_DIST_CROSS_TO_MARK3_CM     70.0f   /* 主路十字路口到 3 号短横线距离 */
 #define MISSION_DIST_MARK3_TO_RING_CM      20.0f   /* 3 号短横线到圆环入口距离 */
 #define MISSION_RING_RADIUS_CM             50.0f   /* 圆环半径 */
-#define MISSION_DIST_RING_ARC_45_CM        39.3f   /* 圆环 45° 弧长（R=50 cm） */
-#define MISSION_DIST_RING_ARC_135_CM       117.8f  /* 圆环 135° 弧长（R=50 cm） */
+#define MISSION_DIST_RING_ARC_45_CM        (MISSION_RING_RADIUS_CM * 0.78539816f) /* 圆环 45° 弧长（R=50 cm） */
+#define MISSION_DIST_RING_ARC_135_CM       (3.0f * MISSION_DIST_RING_ARC_45_CM) /* 圆环 135° 弧长（R=50 cm） */
 #define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* R50 圆环距目标转角 ≤20° 时提前降速 */
-#define MISSION_ARC_YAW_TOL_DEG            6.0f    /* 圆环累计转角提前切换容差（deg） */
-#define MISSION_DIST_RING_DIAG_CM          100.0f  /* 过中心区 O 的虚线斜线直径长度 */
+#define MISSION_ARC_YAW_TOL_DEG            12.0f   /* 走满弧长后的累计转角容差（deg） */
+#define MISSION_DIST_RING_DIAG_CM          (2.0f * MISSION_RING_RADIUS_CM) /* 过中心区 O 的虚线斜线直径长度 */
 
 /* 任务 5：自主最短返程 -> 固定分支过空白区 -> 1 号起点停稳提示 */
+#ifndef MISSION_RETURN_SIDE
 #define MISSION_RETURN_SIDE                2U      /* 返程固定走的分路侧：2 = 上方 2 号（默认），3 = 下方 3 号 */
+#endif
 #define MISSION_DIST_RETURN_MAIN_CM        90.0f   /* 圆环入口返程到第二处十字路口主路长度 */
 #define MISSION_DIST_PASS_CROSS_CM         16.0f   /* 返程锁航向直穿第二处十字路口距离 */
-#define MISSION_DIST_RETURN_TO_GAP_MIN_CM  95.0f   /* 过十字路口后到 2/3 断线端的最小门控距离 */
-#define MISSION_DIST_RETURN_TO_GAP_MAX_CM  165.0f  /* 过十字路口后到 2/3 断线端的最大保护距离 */
 #define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
 
 /* 通用特征检测滤波与转弯圆心对齐参数 */
-#define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 2 ms） */
+#define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 3 ms） */
 #define MISSION_CROSS_REARM_MS             60U     /* 横线/路口重武装：需先连续 60 ms 稳定窄线（1..2 路压黑） */
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
-#define MISSION_GAP_PIVOT_ALIGN_MS         280U    /* 检测到断线端后沿 0° 继续前移时长（ms，对齐断线端旋转轴心） */
-#define MISSION_GAP_REJOIN_ADVANCE_MS      100U    /* 45° 穿越见线后沿 ±45° 继续前移时长（ms，微前移即停住回正 0°，避免冲过水平线） */
 #define MISSION_GAP_LINE_HIT_FRAMES        3U      /* 空白区见线退出所需连续压黑帧数（14 cm/s 闭环下连续 3 ms 压黑精准捕获） */
-#define MISSION_MARK2_YAW_GATE_DEG         40.0f   /* 判定 2 号短横线时允许偏离 0° 航向的最大角度 */
+#define MISSION_MARK_YAW_GATE_DEG         40.0f   /* 识别横线时允许偏离目标 航向的最大角度 */
 
 /* ======================== 5. 提示与扩展钩子 ======================== */
 #define MISSION_LED_PORT                   GPIOA

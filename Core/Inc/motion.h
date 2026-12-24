@@ -28,6 +28,7 @@ void Motion_UpdateOnlineMemory(void);
 /* 双轮目标速度设置与 10 ms 周期速度闭环执行器 */
 void Motion_SetTargetSpeed(float left_cms, float right_cms);
 void Motion_RunSpeedLoop10ms(void);
+uint8_t Motion_WheelStalled(uint32_t now);
 
 /* 循迹与定航向运动原语 */
 void Motion_FollowSolidSpeed(uint8_t track_updated, float base_cms);
