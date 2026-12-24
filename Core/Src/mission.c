@@ -487,17 +487,19 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
     }
 }
 
-/* 运动中即捕即切：先平滑回正 0°，仅回正后仍未捕线才做 ±25° 小幅往返搜线。
- * 在合理偏航角内，中间三路 S1/S2/S3 任意一路见黑（且总黑数 <=3）连续 4 ms 立即切入 MISSION_T1_ARC_TO_MAIN；
- * 搜线超时或扫完回正后降级切入 MISSION_T1_ARC_TO_MAIN，不再进入故障锁死。 */
+/* 运动中即捕即切：先平滑回正 0°，回正阶段必须先转到 |yaw| <= 8° 才允许 S1/S2/S3 捕线切入；
+ * 若回正到 0° 后仍未捕线，才做 ±20° 小幅往返搜线，且扫线过程仅在 |yaw| <= 14° 内允许捕获，
+ * 避免车身歪着大角度斜冲出赛道；搜线超时或扫完回正后降级切入 MISSION_T1_ARC_TO_MAIN。 */
 static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t track_tick)
 {
     float abs_yaw = Mission_Fabs(Motion_GetYawWrapped());
+    float capture_yaw = (s_scan_phase == 0U) ? MISSION_T1_CAPTURE_DEG
+                                             : MISSION_T1_SCAN_CAPTURE_DEG;
     uint8_t black_cnt = Track_BlackCount();
     uint8_t center_hit = (Track_IsSensorBlack(1U) != 0U ||
                           Track_IsSensorBlack(2U) != 0U ||
                           Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
-    uint8_t capture_ok = (abs_yaw <= MISSION_T1_CAPTURE_DEG &&
+    uint8_t capture_ok = (abs_yaw <= capture_yaw &&
                           center_hit != 0U && black_cnt <= 3U) ? 1U : 0U;
     float first = (s_d1 == 2U) ? -MISSION_T1_SCAN_DEG : MISSION_T1_SCAN_DEG;
     float target;
@@ -530,7 +532,7 @@ static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t tra
         return;
     }
 
-    /* 刚进入时车身已在 ±22° 内且中三路见黑：原地等待计满 4 ms 无缝切入，不启动摆头。 */
+    /* 刚进入时车身已在 ±8° 内且中三路见黑：原地等待计满 4 ms 无缝切入，不启动摆头。 */
     if (s_scan_phase == 0U && abs_yaw <= MISSION_ALIGN0_EARLY_YAW_DEG && capture_ok != 0U)
     {
         return;
@@ -571,20 +573,27 @@ static void Mission_FollowR30(int8_t dir, float speed, uint8_t track_tick)
     float diff;
     if (Lost_Flag != 0U)
     {
-        speed = MISSION_SPEED_ARC_SLOW_CMS;
-        diff = 4.5f * dir;
+        /* 已入弯丢线：保持不倒车并明显向弯心拐弯找线（内轮 >= 1.5 cm/s，外轮 16.5 cm/s）。 */
+        speed = 9.5f;
+        diff = 7.0f * (float)dir;
     }
     else
     {
-        float desired_rate = dir * speed * (57.29578f / 30.0f);
-        float error = Track_BlackCount() >= 3U ? 0.0f : (float)Track_Error;
-        diff = dir * MISSION_T1_ARC_DIFF_CMS * speed / MISSION_SPEED_ARC_CMS
-               + 0.85f * error + 0.035f * (desired_rate - Motion_GetGyroZ());
-        if (diff > 7.0f) diff = 7.0f;
-        if (diff < -7.0f) diff = -7.0f;
+        float desired_rate = (float)dir * speed * (57.29578f / 30.0f);
+        float error = (Track_BlackCount() >= 3U) ? 0.0f : (float)Track_Error;
+        diff = (float)dir * MISSION_T1_ARC_DIFF_CMS * (speed / MISSION_SPEED_ARC_CMS)
+               + 1.15f * error + 0.035f * (desired_rate - Motion_GetGyroZ());
+        if (diff > 9.5f) diff = 9.5f;
+        if (diff < -9.5f) diff = -9.5f;
     }
     s_arc_diff += 0.2f * (diff - s_arc_diff);
-    Motion_SetTargetSpeed(speed - s_arc_diff, speed + s_arc_diff);
+    float left_cms  = speed - s_arc_diff;
+    float right_cms = speed + s_arc_diff;
+    if (left_cms < 1.5f)  left_cms  = 1.5f;
+    if (right_cms < 1.5f) right_cms = 1.5f;
+    if (left_cms > 21.0f)  left_cms  = 21.0f;
+    if (right_cms > 21.0f) right_cms = 21.0f;
+    Motion_SetTargetSpeed(left_cms, right_cms);
 }
 
 /* 阶段 1：1 号识别 + 45° 空白穿越 + 2/3 号水平段与 R30 圆弧汇回主路 */

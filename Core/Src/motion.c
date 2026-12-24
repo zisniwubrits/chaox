@@ -313,24 +313,53 @@ static void Motion_FollowLine(uint8_t track_updated, float base_cms,
             diff = Motion_ClampF(-0.06f * gz, -1.5f, 1.5f);
         }
     }
-    else
+    else if (fallback_yaw != NULL && curve_dir == 0)
     {
         uint32_t lost_ms = HAL_GetTick() - s_lost_start_tick;
-        /* 先保速越过细线漏检，连续白底 80~180 ms 逐渐减到七成速度。 */
+        /* 带航向保底的直道段：先保速越过细线漏检，连续白底 80~180 ms 逐渐减到七成速度，IMU 温和保向。 */
         float slow = Motion_ClampF(((float)lost_ms - 80.0f) / 100.0f, 0.0f, 1.0f);
         speed *= 1.0f - 0.3f * slow;
-        if (curve_dir != 0)
+        if (imu_ok)
         {
-            /* 沿已知弯向小差速追线，250~450 ms 淡出，避免无限转圈。 */
-            float fade = Motion_ClampF((450.0f - (float)lost_ms) / 200.0f, 0.0f, 1.0f);
-            diff = 3.0f * (float)curve_dir * fade;
-        }
-        else if (imu_ok)
-        {
-            float err = (fallback_yaw != NULL)
-                        ? MPU6050_AngleDiff(*fallback_yaw, Motion_GetYawWrapped()) : 0.0f;
+            float err = MPU6050_AngleDiff(*fallback_yaw, Motion_GetYawWrapped());
             diff = Motion_ClampF(0.30f * err - 0.04f * gz, -3.0f, 3.0f);
         }
+    }
+    else
+    {
+        /* 无航向保底（如 2 号水平段、圆弧段）丢线：不倒车（内轮 >= 1.5 cm/s），
+         * 按已知弯向或上次已知黑线方向明显拐弯找线，避免直线冲出赛道。 */
+        int8_t recover_dir = 0;
+
+        speed = 9.5f;
+        if (curve_dir != 0)
+        {
+            recover_dir = curve_dir;
+        }
+        else if (s_last_online_err > 0)
+        {
+            recover_dir = 1;
+        }
+        else if (s_last_online_err < 0)
+        {
+            recover_dir = -1;
+        }
+        else if (LastDirection > 0)
+        {
+            recover_dir = 1;
+        }
+        else if (LastDirection < 0)
+        {
+            recover_dir = -1;
+        }
+
+        diff = 6.5f * (float)recover_dir;
+        s_track_diff += 0.2f * (diff - s_track_diff);
+        float trim = Motion_ClampF(s_track_diff, -6.5f, 6.5f);
+        float left_cms  = Motion_ClampF(speed - trim, 1.5f, 21.0f);
+        float right_cms = Motion_ClampF(speed + trim, 1.5f, 21.0f);
+        Motion_SetTargetSpeed(left_cms, right_cms);
+        return;
     }
 
     /* 每个 1 ms 帧向目标差速靠近 20%，不因短暂跳灯突然甩头。 */
