@@ -107,6 +107,7 @@ static uint16_t        s_gap_white_cnt       = 0U;
 static uint16_t        s_diag_black_cnt      = 0U;
 static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
+static float           s_merge_seek_dist_cm  = 0.0f;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
 
@@ -240,6 +241,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_diag_black_cnt      = 0U;
     s_merge_phase         = 0U;
     s_merge_phase_tick    = now;
+    s_merge_seek_dist_cm  = s_state_start_dist_cm;
     s_narrow_cnt          = 0U;
     s_cross_rearmed       = 0U;
     Motion_ResetCurveLost();
@@ -887,8 +889,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
         case MISSION_T1_MERGE_MAIN:
         {
-            float yaw     = Motion_GetYawWrapped();
-            float abs_yaw = Mission_Fabs(yaw);
+            float abs_yaw = Mission_Fabs(Motion_GetYawWrapped());
 
             Track_ClearCrossFlag();
 
@@ -901,47 +902,20 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     s_merge_phase      = 1U;
                     s_merge_phase_tick = now;
                     s_line_hit_cnt     = 0U;
+                    Motion_ResetTurn(now);
                 }
             }
-            else
+            else if (s_merge_phase == 1U)
             {
-                /* 子阶段 1：紧盯最左侧 S0（d1==3 对称 S4）单侧轮绕弯保线，回正 0° 后无缝切主直线 */
-                uint8_t outer_edge;
-                uint8_t inner_any;
-                uint8_t exit_line_on;
-                uint8_t black_cnt = Track_BlackCount();
+                /* 子阶段 1：原地差速转向回正至 0.0f，避免单轮前绕冲过主线 */
+                uint8_t center_hit = (Track_IsSensorBlack(1U) != 0U ||
+                                      Track_IsSensorBlack(2U) != 0U ||
+                                      Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
+                uint8_t turn_done;
 
                 if (track_tick != 0U)
                 {
-                    Motion_UpdateOnlineMemory();
-                }
-
-                if (s_d1 == 2U)
-                {
-                    outer_edge   = Track_IsSensorBlack(0U);
-                    inner_any    = (Track_IsSensorBlack(1U) != 0U ||
-                                    Track_IsSensorBlack(2U) != 0U ||
-                                    Track_IsSensorBlack(3U) != 0U ||
-                                    Track_IsSensorBlack(4U) != 0U) ? 1U : 0U;
-                    exit_line_on = (outer_edge != 0U ||
-                                    Track_IsSensorBlack(1U) != 0U ||
-                                    Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
-                }
-                else
-                {
-                    outer_edge   = Track_IsSensorBlack(4U);
-                    inner_any    = (Track_IsSensorBlack(0U) != 0U ||
-                                    Track_IsSensorBlack(1U) != 0U ||
-                                    Track_IsSensorBlack(2U) != 0U ||
-                                    Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
-                    exit_line_on = (outer_edge != 0U ||
-                                    Track_IsSensorBlack(3U) != 0U ||
-                                    Track_IsSensorBlack(2U) != 0U) ? 1U : 0U;
-                }
-
-                if (track_tick != 0U)
-                {
-                    if (abs_yaw <= 12.0f && exit_line_on != 0U)
+                    if (abs_yaw <= 12.0f && center_hit != 0U)
                     {
                         if (s_line_hit_cnt < 0xFFU)
                         {
@@ -954,58 +928,69 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     }
                 }
 
-                if (s_line_hit_cnt >= 3U ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 2500U)
+                if (s_line_hit_cnt >= 3U)
+                {
+                    Track_ResetState();
+                    PID_Reset();
+                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    break;
+                }
+
+                turn_done = Motion_TurnToHeadingCore(0.0f, MISSION_MERGE_TURN_PWM, now);
+                if (turn_done != 0U ||
+                    (abs_yaw <= 6.0f && Mission_Fabs(Motion_GetGyroZ()) <= MISSION_TURN_STOP_GZ_DPS) ||
+                    (uint32_t)(now - s_merge_phase_tick) >= 1800U)
+                {
+                    if (Track_BlackCount() > 0U)
+                    {
+                        Track_ResetState();
+                        PID_Reset();
+                        Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    }
+                    else
+                    {
+                        /* 回正后全白：切入子阶段 2 慢速斜切靠回主线 */
+                        Motion_StopAll();
+                        Motion_ResetSpeedPid();
+                        s_merge_phase        = 2U;
+                        s_merge_phase_tick   = now;
+                        s_merge_seek_dist_cm = Encoder_GetDistanceCm();
+                        s_line_hit_cnt       = 0U;
+                    }
+                }
+            }
+            else
+            {
+                /* 子阶段 2：全白兜底慢速向主线侧轻微斜切回靠 */
+                float seek_yaw  = (s_d1 == 2U) ? 12.0f : -12.0f;
+                float seek_dist = Encoder_GetDistanceCm() - s_merge_seek_dist_cm;
+
+                if (track_tick != 0U)
+                {
+                    if (Track_BlackCount() > 0U)
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+                }
+
+                if (s_line_hit_cnt >= 2U ||
+                    seek_dist >= 10.0f ||
+                    (uint32_t)(now - s_merge_phase_tick) >= 1200U)
                 {
                     Track_ResetState();
                     PID_Reset();
                     Mission_EnterState(MISSION_T2_TO_MARK2, now);
                 }
-                else if (outer_edge != 0U)
+                else
                 {
-                    /* 最左 S0（d1==3 为最右 S4）正压黑线：仅动外侧轮把车身平稳转正至 0° */
-                    if (s_d1 == 2U)
-                    {
-                        Motion_SetTargetSpeed(0.0f, 12.5f);
-                    }
-                    else
-                    {
-                        Motion_SetTargetSpeed(12.5f, 0.0f);
-                    }
-                    Motion_SetMode(MOTION_MODE_PIVOT);
-                }
-                else if (inner_any != 0U)
-                {
-                    /* S0（d1==3 为 S4）滑到黑线外侧，黑线在内侧四路下方：轻向前微调拉回最外侧压线 */
-                    if (s_d1 == 2U)
-                    {
-                        Motion_SetTargetSpeed(10.0f, 4.0f);
-                    }
-                    else
-                    {
-                        Motion_SetTargetSpeed(4.0f, 10.0f);
-                    }
-                    Motion_SetMode(MOTION_MODE_PIVOT);
-                }
-                else if (black_cnt == 0U)
-                {
-                    /* 全白丢线：优先找线 */
-                    if (abs_yaw > 12.0f)
-                    {
-                        if (s_d1 == 2U)
-                        {
-                            Motion_SetTargetSpeed(0.0f, 14.0f);
-                        }
-                        else
-                        {
-                            Motion_SetTargetSpeed(14.0f, 0.0f);
-                        }
-                        Motion_SetMode(MOTION_MODE_RECOVER);
-                    }
-                    else
-                    {
-                        Motion_FollowSolidSpeed(track_updated, MISSION_SPEED_ARC_SLOW_CMS);
-                    }
+                    Motion_DriveHeadingSpeed(seek_yaw, 10.0f);
                 }
             }
             break;
