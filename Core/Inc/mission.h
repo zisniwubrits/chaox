@@ -72,6 +72,7 @@ void Mission_Step(void);
 
 /* 只读调试查询接口 */
 Mission_State_t Mission_GetState(void);
+const char *Mission_StateName(Mission_State_t state);
 void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3);
 uint8_t Mission_GetExitNode(void);
 

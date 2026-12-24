@@ -14,6 +14,7 @@ extern uint8_t Track_CrossFlag;          /* 1 = 检测到路口（≥3 路稳定
 uint8_t Track_IsAllBlack(void);         /* 瞬时判据（不走滤波）：1 = 五路当前同时压黑（保留，不再用于起步免疫） */
 uint8_t Track_BlackCount(void);         /* 瞬时判据（不走滤波）：返回五路中当前压黑的路数（0..5，引脚高电平=黑线） */
 uint8_t Track_IsSensorBlack(uint8_t idx); /* 瞬时判据（不走滤波）：idx=0..4 (S0..S4)，该路压黑返回 1U，白底或越界返回 0U */
+uint8_t Track_IsSensorBlackFiltered(uint8_t idx); /* 滤波判据：idx=0..4 (S0..S4)，该路稳定压黑返回 1U，白底或越界返回 0U */
 uint8_t Track_IsLeftBranch(void);       /* 瞬时判据（不走滤波）：1 = 左侧三路 S0/S1/S2 同时压黑（左侧 T 字口） */
 uint8_t Track_IsRightBranch(void);      /* 瞬时判据（不走滤波）：1 = 右侧三路 S2/S3/S4 同时压黑（右侧 T 字口） */
 uint8_t Track_IsJunctionPattern(void);  /* 瞬时判据（不走滤波）：1 = 五路中至少 3 路当前压黑，用于起步免疫 */

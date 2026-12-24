@@ -6,6 +6,7 @@
 #include "track.h"
 #include "mpu6050.h"
 #include "vision_uart.h"
+#include "usart.h"
 #include <stdio.h>
 
 /*
@@ -108,6 +109,39 @@ static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
+
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+static char            s_log_buf[128];
+static uint32_t        s_last_log_tick       = 0U;
+static uint8_t         s_log_state_changed   = 0U;
+
+typedef struct
+{
+    const char *sign;
+    long        whole;
+    long        frac;
+} Mission_Fix1_t;
+
+static Mission_Fix1_t Mission_SplitFloat1(float val)
+{
+    Mission_Fix1_t out;
+    int32_t scaled = (int32_t)(val * 10.0f + ((val >= 0.0f) ? 0.5f : -0.5f));
+
+    if (scaled < 0)
+    {
+        out.sign = "-";
+        scaled   = -scaled;
+    }
+    else
+    {
+        out.sign = "";
+    }
+
+    out.whole = (long)(scaled / 10);
+    out.frac  = (long)(scaled % 10);
+    return out;
+}
+#endif
 
 /* ======================== 底层工具函数 ======================== */
 
@@ -212,7 +246,9 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     Motion_ResetSpeedPid();
     Motion_ResetTurn(now);
 
-#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+    s_log_state_changed = 1U;
+#elif (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     {
         char buf[64];
         Mission_Fix2_t yaw_f  = Mission_SplitFloat2(Motion_GetYaw());
@@ -226,6 +262,46 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     }
 #endif
 }
+
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+/* 非阻塞串口日志：检查 USART3 空闲后通过中断发送一帧，绝不阻塞控制环路 */
+static void Mission_LogStep(uint32_t now)
+{
+    uint8_t due = (s_log_state_changed != 0U ||
+                   (uint32_t)(now - s_last_log_tick) >= MISSION_LOG_PERIOD_MS) ? 1U : 0U;
+
+    if (due == 0U || huart3.gState != HAL_UART_STATE_READY)
+    {
+        return;
+    }
+
+    Mission_Fix1_t yaw_f  = Mission_SplitFloat1(Motion_GetYaw());
+    Mission_Fix1_t dist_f = Mission_SplitFloat1(Mission_StateDistCm());
+    int len = snprintf(s_log_buf, sizeof(s_log_buf),
+                       "[LOG %lu] st=%s mode=%s trk=%u%u%u%u%u yaw=%s%ld.%ld d=%s%ld.%ld\r\n",
+                       (unsigned long)now,
+                       Mission_StateName(s_state),
+                       Motion_GetModeName(),
+                       (unsigned int)Track_IsSensorBlackFiltered(0U),
+                       (unsigned int)Track_IsSensorBlackFiltered(1U),
+                       (unsigned int)Track_IsSensorBlackFiltered(2U),
+                       (unsigned int)Track_IsSensorBlackFiltered(3U),
+                       (unsigned int)Track_IsSensorBlackFiltered(4U),
+                       yaw_f.sign, yaw_f.whole, yaw_f.frac,
+                       dist_f.sign, dist_f.whole, dist_f.frac);
+    if (len > 0)
+    {
+        uint16_t tx_len = (len < (int)sizeof(s_log_buf))
+                          ? (uint16_t)len
+                          : (uint16_t)(sizeof(s_log_buf) - 1U);
+        if (HAL_UART_Transmit_IT(&huart3, (uint8_t *)s_log_buf, tx_len) == HAL_OK)
+        {
+            s_last_log_tick     = now;
+            s_log_state_changed = 0U;
+        }
+    }
+}
+#endif
 
 /* 横线/路口窄线重武装（1 ms 节拍）：需先连续 60 ms 稳定窄线（1..2 路压黑）才允许触发下一次横线/路口 */
 static void Mission_UpdateCrossRearm(uint8_t track_tick)
@@ -490,6 +566,7 @@ static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t tra
 /* R30 前馈只作用于任务一；正差速为左转。以目标角速度而非零角速度作阻尼参考。 */
 static void Mission_FollowR30(int8_t dir, float speed, uint8_t track_tick)
 {
+    Motion_SetMode((Lost_Flag != 0U) ? MOTION_MODE_RECOVER : MOTION_MODE_CURVE);
     if (!track_tick) return;
     float diff;
     if (Lost_Flag != 0U)
@@ -764,6 +841,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 float probe = 1.6f * dir;
                 Motion_SetTargetSpeed(MISSION_SPEED_ARC_SLOW_CMS - probe,
                                       MISSION_SPEED_ARC_SLOW_CMS + probe);
+                Motion_SetMode(MOTION_MODE_RECOVER);
             }
             else if (white_ms >= MISSION_T1_RETRY_WHITE_MS && s_rejoin_retry == 0U)
             {
@@ -788,6 +866,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     if (trim < -3.0f) trim = -3.0f;
                     Motion_SetTargetSpeed(MISSION_SPEED_ARC_SLOW_CMS - trim,
                                           MISSION_SPEED_ARC_SLOW_CMS + trim);
+                    Motion_SetMode(MOTION_MODE_STRAIGHT);
                 }
                 else
                 {
@@ -884,6 +963,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     {
                         Motion_SetTargetSpeed(12.5f, 0.0f);
                     }
+                    Motion_SetMode(MOTION_MODE_PIVOT);
                 }
                 else if (inner_any != 0U)
                 {
@@ -896,6 +976,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                     {
                         Motion_SetTargetSpeed(4.0f, 10.0f);
                     }
+                    Motion_SetMode(MOTION_MODE_PIVOT);
                 }
                 else if (black_cnt == 0U)
                 {
@@ -910,6 +991,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                         {
                             Motion_SetTargetSpeed(14.0f, 0.0f);
                         }
+                        Motion_SetMode(MOTION_MODE_RECOVER);
                     }
                     else
                     {
@@ -1880,6 +1962,10 @@ void Mission_Init(void)
     s_last_imu_tick = now;
     s_last_trk_tick = now - MISSION_TRACK_PERIOD_MS;
     s_led_tick      = now;
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+    s_last_log_tick     = now - MISSION_LOG_PERIOD_MS;
+    s_log_state_changed = 1U;
+#endif
 #if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     {
         char buf[32];
@@ -1962,11 +2048,65 @@ void Mission_Step(void)
     {
         Motion_RunSpeedLoop10ms();
     }
+
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+    Mission_LogStep(now);
+#endif
 }
 
 Mission_State_t Mission_GetState(void)
 {
     return s_state;
+}
+
+const char *Mission_StateName(Mission_State_t state)
+{
+    switch (state)
+    {
+        case MISSION_INIT_CALIB:            return "INIT_CALIB";
+        case MISSION_T1_TO_MARK1:           return "T1_TO_MARK1";
+        case MISSION_T1_RECOG_D1:           return "T1_RECOG_D1";
+        case MISSION_T1_TO_GAP_END:         return "T1_TO_GAP_END";
+        case MISSION_T1_GAP_ALIGN:          return "T1_GAP_ALIGN";
+        case MISSION_T1_TURN_45:            return "T1_TURN_45";
+        case MISSION_T1_CROSS_GAP:          return "T1_CROSS_GAP";
+        case MISSION_T1_GAP_REJOIN_ADVANCE: return "T1_GAP_REJOIN";
+        case MISSION_T1_ALIGN_0:            return "T1_ALIGN_0";
+        case MISSION_T1_ARC_TO_MAIN:        return "T1_ARC_TO_MAIN";
+        case MISSION_T1_MERGE_MAIN:         return "T1_MERGE_MAIN";
+        case MISSION_T2_TO_MARK2:           return "T2_TO_MARK2";
+        case MISSION_T2_RECOG_D2:           return "T2_RECOG_D2";
+        case MISSION_T2_TO_CROSS:           return "T2_TO_CROSS";
+        case MISSION_T2_CROSS_ALIGN:        return "T2_CROSS_ALIGN";
+        case MISSION_T2_TURN_BRANCH:        return "T2_TURN_BRANCH";
+        case MISSION_T2_BRANCH_OUT:         return "T2_BRANCH_OUT";
+        case MISSION_T2_PENT_TURN:          return "T2_PENT_TURN";
+        case MISSION_T2_PENT_EDGE:          return "T2_PENT_EDGE";
+        case MISSION_T2_TURN_BACK_BRANCH:   return "T2_TURN_BACK";
+        case MISSION_T2_BRANCH_BACK:        return "T2_BRANCH_BACK";
+        case MISSION_T2_BACK_ALIGN:         return "T2_BACK_ALIGN";
+        case MISSION_T2_TURN_MAIN:          return "T2_TURN_MAIN";
+        case MISSION_T3_TO_MARK3:           return "T3_TO_MARK3";
+        case MISSION_T3_RECOG_D3:           return "T3_RECOG_D3";
+        case MISSION_T3_TO_RING_ENTRY:      return "T3_TO_RING";
+        case MISSION_T3_RING_ENTRY_TURN:    return "T3_RING_TURN";
+        case MISSION_T3_RING_ARC:           return "T3_RING_ARC";
+        case MISSION_T4_TURN_DIAG:          return "T4_TURN_DIAG";
+        case MISSION_T4_CROSS_O_DASHED:     return "T4_CROSS_O";
+        case MISSION_T5_TURN_RETURN_ARC:    return "T5_TURN_RET";
+        case MISSION_T5_RETURN_ARC:         return "T5_RETURN_ARC";
+        case MISSION_T5_TURN_MAIN_180:      return "T5_TURN_180";
+        case MISSION_T5_MAIN_TO_CROSS:      return "T5_TO_CROSS";
+        case MISSION_T5_PASS_CROSS:         return "T5_PASS_CROSS";
+        case MISSION_T5_TO_RETURN_GAP:      return "T5_TO_RET_GAP";
+        case MISSION_T5_TURN_GAP_135:       return "T5_TURN_135";
+        case MISSION_T5_CROSS_GAP_BACK:     return "T5_CROSS_BACK";
+        case MISSION_T5_ALIGN_180:          return "T5_ALIGN_180";
+        case MISSION_T5_TO_START:           return "T5_TO_START";
+        case MISSION_FINISH:                return "FINISH";
+        case MISSION_T1_LINE_FAULT:         return "T1_LINE_FAULT";
+        default:                            return "UNKNOWN";
+    }
 }
 
 void Mission_GetDigits(uint8_t *d1, uint8_t *d2, uint8_t *d3)

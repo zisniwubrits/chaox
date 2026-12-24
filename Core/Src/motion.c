@@ -8,7 +8,8 @@
 
 /* ======================== 模块内部状态 ======================== */
 
-static uint8_t  s_imu_online        = 0U;
+static uint8_t       s_imu_online        = 0U;
+static Motion_Mode_t s_motion_mode       = MOTION_MODE_STOP;
 
 /* 双轮独立速度闭环 PI 控制状态（10 ms 周期） */
 static uint8_t  s_speed_ctrl_active = 0U;
@@ -81,6 +82,31 @@ uint8_t Motion_IsImuOnline(void)
     return s_imu_online;
 }
 
+void Motion_SetMode(Motion_Mode_t mode)
+{
+    s_motion_mode = mode;
+}
+
+Motion_Mode_t Motion_GetMode(void)
+{
+    return s_motion_mode;
+}
+
+const char *Motion_GetModeName(void)
+{
+    switch (s_motion_mode)
+    {
+        case MOTION_MODE_STOP:     return "STOP";
+        case MOTION_MODE_STRAIGHT: return "STRAIGHT";
+        case MOTION_MODE_CURVE:    return "CURVE";
+        case MOTION_MODE_HEADING:  return "HEADING";
+        case MOTION_MODE_TURN:     return "TURN";
+        case MOTION_MODE_PIVOT:    return "PIVOT";
+        case MOTION_MODE_RECOVER:  return "RECOVER";
+        default:                   return "UNKNOWN";
+    }
+}
+
 /* 读取统一符号约定下的连续展开航向角（deg） */
 float Motion_GetYaw(void)
 {
@@ -110,6 +136,7 @@ void Motion_ResetSpeedPid(void)
 void Motion_StopAll(void)
 {
     Motor_Stop();
+    s_motion_mode       = MOTION_MODE_STOP;
     s_speed_ctrl_active = 0U;
     s_target_l_cms      = 0.0f;
     s_target_r_cms      = 0.0f;
@@ -236,12 +263,37 @@ static void Motion_FollowLine(uint8_t track_updated, float base_cms,
                               const float *fallback_yaw, int8_t curve_dir,
                               uint32_t curve_elapsed)
 {
+    if (s_line_lost != 0U)
+    {
+        s_motion_mode = MOTION_MODE_RECOVER;
+    }
+    else if (curve_dir != 0)
+    {
+        s_motion_mode = MOTION_MODE_CURVE;
+    }
+    else
+    {
+        s_motion_mode = MOTION_MODE_STRAIGHT;
+    }
+
     if (track_updated == 0U && s_speed_ctrl_active != 0U)
     {
         return;
     }
 
     Motion_UpdateOnlineMemory();
+    if (s_line_lost != 0U)
+    {
+        s_motion_mode = MOTION_MODE_RECOVER;
+    }
+    else if (curve_dir != 0)
+    {
+        s_motion_mode = MOTION_MODE_CURVE;
+    }
+    else
+    {
+        s_motion_mode = MOTION_MODE_STRAIGHT;
+    }
     float diff = 0.0f;
     float speed = base_cms;
     uint8_t imu_ok = s_imu_online && MPU6050_IsOnline(60U);
@@ -310,6 +362,10 @@ void Motion_DriveHeadingSpeed(float target_yaw, float base_cms)
 
     /* err > 0 需左转（逆时针） -> 左慢右快 */
     Motion_SetTargetSpeed(base_cms - diff, base_cms + diff);
+    if (s_speed_ctrl_active != 0U)
+    {
+        s_motion_mode = MOTION_MODE_HEADING;
+    }
 }
 
 /* 丢线即用可用的 IMU 温和保向，不等待 450 ms，也不倒车。 */
@@ -349,6 +405,7 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
 
     /* 原地转向由 PWM 直接闭环控制，确保速度环不会覆盖输出 */
     s_speed_ctrl_active = 0U;
+    s_motion_mode       = MOTION_MODE_TURN;
 
     if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
     {
@@ -388,6 +445,7 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
         {
             s_turn_settling = 0U;
         }
+        s_motion_mode = MOTION_MODE_TURN;
         return 0U;
     }
 
@@ -398,6 +456,7 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
     if ((err > 0.0f && pd_err <= 0.0f) || (err < 0.0f && pd_err >= 0.0f))
     {
         Motion_StopAll();
+        s_motion_mode = MOTION_MODE_TURN;
         return 0U;
     }
 

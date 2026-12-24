@@ -8,10 +8,27 @@ extern "C" {
 #include "main.h"
 #include <stdint.h>
 
+/* 当前底盘运动模式（供串口日志与只读调试观测） */
+typedef enum
+{
+    MOTION_MODE_STOP = 0,     /* 停车 */
+    MOTION_MODE_STRAIGHT,     /* 直行循迹 */
+    MOTION_MODE_CURVE,        /* 弯道循迹（R30/R50 圆弧等） */
+    MOTION_MODE_HEADING,      /* 陀螺仪航向保持直行（空白区/对齐/虚线白段） */
+    MOTION_MODE_TURN,         /* 陀螺仪原地定角转向 */
+    MOTION_MODE_PIVOT,        /* 单轮圆心绕弯/交界汇入 */
+    MOTION_MODE_RECOVER       /* 丢线/脱中找线恢复 */
+} Motion_Mode_t;
+
 /* 底盘运动控制与双轮速度闭环模块初始化 */
 void Motion_Init(uint8_t imu_online);
 void Motion_SetImuOnline(uint8_t imu_online);
 uint8_t Motion_IsImuOnline(void);
+
+/* 当前运动模式记录与只读查询 */
+void Motion_SetMode(Motion_Mode_t mode);
+Motion_Mode_t Motion_GetMode(void);
+const char *Motion_GetModeName(void);
 
 /* 统一符号约定下的 IMU 航向角与角速度读取 */
 float Motion_GetYaw(void);

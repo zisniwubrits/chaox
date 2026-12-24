@@ -184,6 +184,10 @@ extern "C" {
 #define MISSION_IMU_SMOKE_PRINT_UART       1U      /* 1U = 开启通过 USART3 打印冒烟测试角度与状态 */
 #define MISSION_IMU_SMOKE_PRINT_PERIOD_MS  100U    /* 正常态 100 ms / 10 Hz 打印一次 */
 
+/* 正常任务运行实时串口日志配置（仅 MISSION_NO_VISION_MODE != 0U 时经 USART3 非阻塞输出） */
+#define MISSION_LOG_ENABLE                 1U      /* 1U = 开启任务运行实时串口日志 */
+#define MISSION_LOG_PERIOD_MS              50U     /* 周期日志间隔（ms，默认 50 ms = 20 Hz） */
+
 #if (MISSION_RETURN_SIDE != 2U) && (MISSION_RETURN_SIDE != 3U)
 #error "MISSION_RETURN_SIDE must be 2U or 3U"
 #endif
