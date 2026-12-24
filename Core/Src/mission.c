@@ -411,53 +411,75 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
     }
 }
 
-static void Mission_StopLineFault(uint32_t now)
-{
-    Motion_StopAll();
-    Mission_LedSet(1U);
-    Mission_EnterState(MISSION_T1_LINE_FAULT, now);
-}
-
-/* 第一次回正途中若中路已碰线，先刹车确认；白底不能凭航向到位直接交接。
- * 2 号先向右扫过 0° 再反向补搜，3 号镜像。全程保留实际 IMU 航向。 */
+/* 运动中即捕即切：先平滑回正 0°，仅回正后仍未捕线才做 ±25° 小幅往返搜线。
+ * 在合理偏航角内，中间三路 S1/S2/S3 任意一路见黑（且总黑数 <=3）连续 4 ms 立即切入 MISSION_T1_ARC_TO_MAIN；
+ * 搜线超时或扫完回正后降级切入 MISSION_T1_ARC_TO_MAIN，不再进入故障锁死。 */
 static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t track_tick)
 {
+    float abs_yaw = Mission_Fabs(Motion_GetYawWrapped());
+    uint8_t black_cnt = Track_BlackCount();
+    uint8_t center_hit = (Track_IsSensorBlack(1U) != 0U ||
+                          Track_IsSensorBlack(2U) != 0U ||
+                          Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
+    uint8_t capture_ok = (abs_yaw <= MISSION_T1_CAPTURE_DEG &&
+                          center_hit != 0U && black_cnt <= 3U) ? 1U : 0U;
     float first = (s_d1 == 2U) ? -MISSION_T1_SCAN_DEG : MISSION_T1_SCAN_DEG;
-    float target = (s_scan_phase == 0U) ? 0.0f : ((s_scan_phase == 1U) ? first : -first);
-    Track_ClearCrossFlag();
-    if (elapsed >= MISSION_T1_SEARCH_MS || !MPU6050_IsOnline(60U))
-    {
-        Mission_StopLineFault(now);
-        return;
-    }
+    float target;
 
-    if (Mission_Fabs(Motion_GetYawWrapped()) <= MISSION_T1_CAPTURE_DEG &&
-        Track_ReadMiddleSensor() == 0U && Track_BlackCount() <= 2U)
+    Track_ClearCrossFlag();
+
+    if (track_tick != 0U)
     {
-        Motion_StopAll();
-        if (track_tick && Mission_Fabs(Motion_GetGyroZ()) <= MISSION_TURN_STOP_GZ_DPS &&
-            MiddleSensor == 0)
+        if (capture_ok != 0U)
         {
-            if (++s_line_hit_cnt >= MISSION_T1_CAPTURE_FRAMES)
+            if (++s_line_hit_cnt >= MISSION_T1_CAPTURE_MS)
             {
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
+                return;
             }
         }
-        else if (track_tick)
+        else
         {
             s_line_hit_cnt = 0U;
         }
+    }
+
+    if (elapsed >= MISSION_T1_SEARCH_MS || !MPU6050_IsOnline(60U))
+    {
+        Track_ResetState();
+        PID_Reset();
+        Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
         return;
     }
 
-    s_line_hit_cnt = 0U;
+    /* 刚进入时车身已在 ±22° 内且中三路见黑：原地等待计满 4 ms 无缝切入，不启动摆头。 */
+    if (s_scan_phase == 0U && abs_yaw <= MISSION_ALIGN0_EARLY_YAW_DEG && capture_ok != 0U)
+    {
+        return;
+    }
+
+    if (s_scan_phase == 0U || s_scan_phase >= 3U)
+    {
+        target = 0.0f;
+    }
+    else if (s_scan_phase == 1U)
+    {
+        target = first;
+    }
+    else
+    {
+        target = -first;
+    }
+
     if (Motion_TurnToHeadingCore(target, MISSION_MERGE_TURN_PWM, now))
     {
-        if (s_scan_phase >= 2U)
+        if (s_scan_phase >= 3U)
         {
-            Mission_StopLineFault(now);
+            Track_ResetState();
+            PID_Reset();
+            Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
             return;
         }
         ++s_scan_phase;
@@ -638,15 +660,11 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
         case MISSION_T1_GAP_REJOIN_ADVANCE:
         {
             Track_ClearCrossFlag();
-            if (dist >= MISSION_T1_REJOIN_CM)
+            if (dist >= MISSION_T1_REJOIN_CM || elapsed >= 1000U)
             {
                 Motion_StopAll();
                 Mission_LedSet(0U);
                 Mission_EnterState(MISSION_T1_ALIGN_0, now);
-            }
-            else if (elapsed >= 1000U)
-            {
-                Mission_StopLineFault(now);
             }
             else
             {
@@ -671,15 +689,9 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 s_last_line_tick = now;
             }
             uint32_t white_ms = now - s_last_line_tick;
-            if (elapsed >= MISSION_T1_ARC_TIMEOUT_MS || dist >= 110.0f ||
-                white_ms >= MISSION_T1_ARC_LOST_MS || !MPU6050_IsOnline(60U))
-            {
-                Mission_StopLineFault(now);
-                break;
-            }
 
 #if (MISSION_STOP_AFTER_TASK1 != 0U)
-            if (dist >= 35.0f)
+            if (dist >= 35.0f || elapsed >= MISSION_T1_ARC_TIMEOUT_MS || dist >= 110.0f)
             {
                 Motion_StopAll();
                 s_led_tick = now;
@@ -688,6 +700,13 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 break;
             }
 #else
+            if (elapsed >= MISSION_T1_ARC_TIMEOUT_MS || dist >= 110.0f)
+            {
+                Motion_StopAll();
+                Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
+                break;
+            }
+
             /* 汇入必须同时有实际弧段里程和正确方向的转角，扫线角度不能充当弧长。 */
             if (s_arc_committed && dist >= MISSION_T1_MERGE_MIN_CM &&
                 turn >= MISSION_ARC_MERGE_YAW_DEG)
@@ -696,8 +715,9 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 {
                     s_bar_hit_cnt = cnt >= 3U ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
                 }
-                if (s_bar_hit_cnt >= 2U || (turn >= MISSION_ARC_FORCE_YAW_DEG &&
-                    cnt != 0U && !Lost_Flag && dist >= 65.0f))
+                if (s_bar_hit_cnt >= 2U ||
+                    (turn >= MISSION_ARC_FORCE_YAW_DEG && dist >= MISSION_T1_MERGE_FORCE_CM &&
+                     ((cnt != 0U && !Lost_Flag) || turn >= 78.0f)))
                 {
                     Motion_StopAll();
                     Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
@@ -711,7 +731,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 #endif
             Track_ClearCrossFlag();
 
-            /* 直线末段先降速，侧灯或偏航佐证后锁定弯向；探头抵达弧起点也主动给曲率。 */
+            /* 直线末段先降速，侧灯或偏航佐证后锁定弯向；探头抵达弧起点或已明显入弯也主动给曲率。 */
             uint8_t ready = dist >= MISSION_T1_ARC_PREP_CM;
             if (track_tick)
             {
@@ -726,7 +746,8 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             }
             if ((ready && (s_line_hit_cnt >= 8U || turn >= 6.0f)) ||
                 (dist >= 12.0f && dir * Track_Error >= 4 && turn >= 5.0f) ||
-                dist >= MISSION_T1_ARC_FEED_CM)
+                dist >= MISSION_T1_ARC_FEED_CM ||
+                turn >= 20.0f)
             {
                 s_arc_committed = 1U;
             }
@@ -744,21 +765,16 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 Motion_SetTargetSpeed(MISSION_SPEED_ARC_SLOW_CMS - probe,
                                       MISSION_SPEED_ARC_SLOW_CMS + probe);
             }
-            else if (white_ms >= MISSION_T1_RETRY_WHITE_MS)
+            else if (white_ms >= MISSION_T1_RETRY_WHITE_MS && s_rejoin_retry == 0U)
             {
                 Motion_StopAll();
-                if (s_rejoin_retry)
-                {
-                    Mission_StopLineFault(now);
-                    break;
-                }
                 s_rejoin_retry = 1U;
                 s_rejoin_dist = dist;
                 Mission_EnterState(MISSION_T1_ALIGN_0, now);
             }
             else
             {
-                float speed = (elapsed < MISSION_SOFT_TAKEOVER_MS || dist < 6.0f) ?
+                float speed = (elapsed < MISSION_SOFT_TAKEOVER_MS || dist < 6.0f || Lost_Flag != 0U) ?
                               MISSION_SPEED_ARC_SLOW_CMS :
                               (ready ? MISSION_SPEED_ARC_CMS : MISSION_SPEED_STRAIGHT_CMS);
                 /* 短白保留角速度阻尼，不强制拉回 0°。 */

@@ -112,22 +112,22 @@ extern "C" {
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
 /* 任务一专用。先降速抑制接线惯性，前移量单独标定，不影响返程。 */
 #define MISSION_T1_REJOIN_CM               3.5f
-#define MISSION_T1_SCAN_DEG                32.0f   /* 双侧扫线范围，转向器本身有 5° 容差 */
-#define MISSION_T1_CAPTURE_DEG             28.0f
-#define MISSION_T1_CAPTURE_FRAMES          16U     /* 连续覆盖至少一次 IMU 采样周期 */
-#define MISSION_T1_SEARCH_MS               4500U
+#define MISSION_T1_SCAN_DEG                25.0f   /* 回正 0° 未见线时的小幅双侧搜线范围（deg） */
+#define MISSION_T1_CAPTURE_DEG             28.0f   /* 运动中即捕即切允许的最大偏航角（deg） */
+#define MISSION_T1_CAPTURE_MS              4U      /* 中间三路 S1/S2/S3 任意见黑连续确认时长（ms） */
+#define MISSION_T1_SEARCH_MS               3000U   /* 搜线超时上限（ms），超时后降级切入水平/圆弧循迹 */
 #define MISSION_T1_RETRY_WHITE_MS          120U
 #define MISSION_T1_ARC_PREP_CM             23.0f
 #define MISSION_T1_ARC_FEED_CM             (MISSION_DIST_BRANCH_HORIZ_CM - MISSION_PIVOT_ALIGN_CM)
 #define MISSION_T1_ARC_DIFF_CMS            2.8f    /* R30，初估轮距约 13 cm */
-#define MISSION_T1_ARC_LOST_MS             650U
 #define MISSION_T1_ARC_TIMEOUT_MS          13000U
-#define MISSION_T1_MERGE_MIN_CM            52.0f
+#define MISSION_T1_MERGE_MIN_CM            28.0f   /* 放宽最小并线距离，兼容 45° 斜穿落点偏后 */
+#define MISSION_T1_MERGE_FORCE_CM          38.0f   /* 转角到位后的强制并线最小距离（cm） */
 
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
-#define MISSION_ARC_MERGE_YAW_DEG          50.0f   /* R30 圆弧转角达到 ±50° 后开启主路多路压黑检测 */
-#define MISSION_ARC_FORCE_YAW_DEG          65.0f   /* R30 圆弧转角达到 ±65° 强制进入直角弯汇入主路 */
+#define MISSION_ARC_MERGE_YAW_DEG          60.0f   /* R30 圆弧转角达到 ±60° 后开启主路多路压黑检测，防 2 号水平段误触发 */
+#define MISSION_ARC_FORCE_YAW_DEG          70.0f   /* R30 圆弧转角达到 ±70° 强制进入直角弯汇入主路 */
 #define MISSION_MERGE_BRAKE_MS             60U     /* 出弧触发汇入后先 60 ms 短刹车消惯性 */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
