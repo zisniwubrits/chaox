@@ -151,6 +151,21 @@ static float Mission_Fabs(float x)
     return (x < 0.0f) ? -x : x;
 }
 
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+static float Mission_ClampF(float val, float lo, float hi)
+{
+    if (val < lo)
+    {
+        return lo;
+    }
+    if (val > hi)
+    {
+        return hi;
+    }
+    return val;
+}
+#endif
+
 static float Mission_StateDistCm(void)
 {
     return Encoder_GetDistanceCm() - s_state_start_dist_cm;
@@ -202,14 +217,17 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
     return &kRingReturnTable[0];
 }
 
+#if (MISSION_MAP_GUIDED_T1 == 0U)
 /* 只在任务一水平段及 R30 使用，重找线不丢失已经走过的里程。 */
 static uint8_t s_scan_phase, s_rejoin_retry, s_arc_committed;
 static uint32_t s_last_line_tick;
 static float s_rejoin_dist, s_arc_diff;
+#endif
 
 /* 统一状态切换入口 */
 static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
 {
+#if (MISSION_MAP_GUIDED_T1 == 0U)
     if (next_state == MISSION_T1_CROSS_GAP)
     {
         s_rejoin_retry = 0U;
@@ -225,6 +243,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
         s_arc_diff = 0.0f;
         s_last_line_tick = now;
     }
+#endif
     s_state               = next_state;
     s_state_tick          = now;
     s_state_start_dist_cm = Encoder_GetDistanceCm();
@@ -489,6 +508,57 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
     }
 }
 
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+/* 地图主导直行原语：以陀螺仪 target_yaw 航向保持为主，有线时仅叠加极轻柔灰度微调，全白完全忽略。 */
+static void Mission_DriveMapHeading(float target_yaw, float speed_cms, uint8_t use_light_track)
+{
+    float   yaw_err = MPU6050_AngleDiff(target_yaw, Motion_GetYawWrapped());
+    float   gz      = (Motion_IsImuOnline() != 0U) ? Motion_GetGyroZ() : 0.0f;
+    float   diff    = Mission_ClampF((0.45f * yaw_err) - (0.04f * gz), -8.0f, 8.0f);
+    uint8_t cnt     = Track_BlackCount();
+
+    if (use_light_track != 0U && Lost_Flag == 0U && cnt >= 1U && cnt <= 2U)
+    {
+        float trk_trim = Mission_ClampF((float)Track_Error * 0.7f,
+                                        -MISSION_MAP_LIGHT_TRACK_MAX_CMS,
+                                        MISSION_MAP_LIGHT_TRACK_MAX_CMS);
+        diff = Mission_ClampF(diff + trk_trim, -8.0f, 8.0f);
+    }
+
+    float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, 22.0f);
+    float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, 22.0f);
+    Motion_SetTargetSpeed(left_cms, right_cms);
+    Motion_SetMode(MOTION_MODE_STRAIGHT);
+}
+
+/* 地图主导 R30 圆弧原语：按弧长计算理论目标航向角，陀螺仪航向闭环画圆弧，有线时叠加极轻柔灰度微调。 */
+static void Mission_DriveMapR30Arc(int8_t dir, float arc_s, float speed_cms)
+{
+    float   target_deg = (float)dir * (arc_s / MISSION_MAP_R30_RADIUS_CM) * 57.29578f;
+    float   yaw_err;
+    float   diff;
+    uint8_t cnt;
+
+    target_deg = Mission_ClampF(target_deg, -90.0f, 90.0f);
+    yaw_err    = MPU6050_AngleDiff(target_deg, Motion_GetYawWrapped());
+    diff       = ((float)dir * MISSION_T1_ARC_DIFF_CMS) + (yaw_err * MISSION_MAP_ARC_YAW_KP);
+
+    cnt = Track_BlackCount();
+    if (Lost_Flag == 0U && cnt >= 1U && cnt <= 2U)
+    {
+        float trk_trim = Mission_ClampF((float)Track_Error * 0.5f, -1.2f, 1.2f);
+        diff += trk_trim;
+    }
+
+    diff = Mission_ClampF(diff, -9.5f, 9.5f);
+    {
+        float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, 21.0f);
+        float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, 21.0f);
+        Motion_SetTargetSpeed(left_cms, right_cms);
+        Motion_SetMode(MOTION_MODE_CURVE);
+    }
+}
+#else
 /* 运动中即捕即切：先平滑回正 0°，回正阶段必须先转到 |yaw| <= 8° 才允许 S1/S2/S3 捕线切入；
  * 若回正到 0° 后仍未捕线，才做 ±20° 小幅往返搜线，且扫线过程仅在 |yaw| <= 14° 内允许捕获，
  * 避免车身歪着大角度斜冲出赛道；搜线超时或扫完回正后降级切入 MISSION_T1_ARC_TO_MAIN。 */
@@ -597,6 +667,7 @@ static void Mission_FollowR30(int8_t dir, float speed, uint8_t track_tick)
     if (right_cms > 21.0f) right_cms = 21.0f;
     Motion_SetTargetSpeed(left_cms, right_cms);
 }
+#endif
 
 /* 阶段 1：1 号识别 + 45° 空白穿越 + 2/3 号水平段与 R30 圆弧汇回主路 */
 static void Mission_RunTask1_GapAndArc(uint32_t now,
@@ -605,6 +676,9 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                                        uint8_t track_tick,
                                        uint8_t track_updated)
 {
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+    (void)track_updated;
+#endif
     switch (s_state)
     {
         case MISSION_T1_TO_MARK1:
@@ -634,7 +708,11 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 break;
             }
 
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+            Mission_DriveMapHeading(0.0f, MISSION_SPEED_STRAIGHT_CMS, 1U);
+#else
             Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
+#endif
             break;
         }
 
@@ -677,7 +755,11 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 break;
             }
 
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+            Mission_DriveMapHeading(0.0f, MISSION_SPEED_STRAIGHT_CMS, 1U);
+#else
             Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
+#endif
             break;
         }
 
@@ -762,10 +844,89 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
         }
 
         case MISSION_T1_ALIGN_0:
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+        {
+            float   abs_yaw = Mission_Fabs(Motion_GetYawWrapped());
+            uint8_t turn_done;
+
+            Track_ClearCrossFlag();
+            turn_done = Motion_TurnToHeadingCore(0.0f, MISSION_TURN_MAX_PWM, now);
+            if (turn_done != 0U ||
+                (abs_yaw <= 5.0f && Mission_Fabs(Motion_GetGyroZ()) <= 15.0f) ||
+                elapsed >= 1800U)
+            {
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
+            }
+            break;
+        }
+#else
             Mission_SearchHorizontal(now, elapsed, track_tick);
             break;
+#endif
 
         case MISSION_T1_ARC_TO_MAIN:
+#if (MISSION_MAP_GUIDED_T1 != 0U)
+        {
+            int8_t dir = (s_d1 == 2U) ? -1 : 1;
+
+            Track_ClearCrossFlag();
+
+#if (MISSION_STOP_AFTER_TASK1 != 0U)
+            if (dist >= 35.0f || elapsed >= MISSION_T1_ARC_TIMEOUT_MS || dist >= 110.0f)
+            {
+                Motion_StopAll();
+                s_led_tick = now;
+                Mission_LedSet(1U);
+                Mission_EnterState(MISSION_FINISH, now);
+                break;
+            }
+#endif
+
+            if (dist < MISSION_MAP_T1_HORIZ_CM)
+            {
+                s_bar_hit_cnt = 0U;
+                Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_CMS, 1U);
+            }
+            else
+            {
+                float arc_s = dist - MISSION_MAP_T1_HORIZ_CM;
+                float speed = (arc_s >= 35.0f) ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
+
+#if (MISSION_STOP_AFTER_TASK1 == 0U)
+                float   turn = (float)dir * Motion_GetYawWrapped();
+                uint8_t cnt  = Track_BlackCount();
+
+                if (arc_s >= 36.0f && turn >= 72.0f)
+                {
+                    if (track_tick != 0U)
+                    {
+                        s_bar_hit_cnt = (cnt >= 3U) ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
+                    }
+                }
+                else
+                {
+                    s_bar_hit_cnt = 0U;
+                }
+
+                if (s_bar_hit_cnt >= 2U ||
+                    (arc_s >= 44.0f && turn >= 82.0f) ||
+                    turn >= 87.0f ||
+                    arc_s >= 50.0f ||
+                    elapsed >= MISSION_T1_ARC_TIMEOUT_MS)
+                {
+                    Motion_StopAll();
+                    Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
+                    break;
+                }
+#endif
+
+                Mission_DriveMapR30Arc(dir, arc_s, speed);
+            }
+            break;
+        }
+#else
         {
             int8_t dir = (s_d1 == 2U) ? -1 : 1;
             float turn = dir * Motion_GetYawWrapped();
@@ -892,6 +1053,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             }
             break;
         }
+#endif
 
         case MISSION_T1_MERGE_MAIN:
         {

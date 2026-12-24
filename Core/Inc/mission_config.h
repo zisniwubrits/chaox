@@ -125,6 +125,14 @@ extern "C" {
 #define MISSION_T1_MERGE_MIN_CM            28.0f   /* 放宽最小并线距离，兼容 45° 斜穿落点偏后 */
 #define MISSION_T1_MERGE_FORCE_CM          38.0f   /* 转角到位后的强制并线最小距离（cm） */
 
+/* 任务一地图主导模式（编码器里程 + 陀螺仪闭环画轨迹 + 灰度锚点清零） */
+#define MISSION_MAP_GUIDED_T1              1U      /* 1U = 启用地图主导任务一 */
+#define MISSION_MAP_T1_HORIZ_CM            14.0f   /* 45° 落点回正 0° 后到 R30 圆弧起点的剩余水平段距离（cm） */
+#define MISSION_MAP_R30_RADIUS_CM          30.0f   /* R30 圆弧半径（cm） */
+#define MISSION_MAP_R30_ARC_LEN_CM         47.1f   /* 1/4 圆弧标准弧长 π*30/2（cm） */
+#define MISSION_MAP_ARC_YAW_KP             0.35f   /* 圆弧里程-航向闭环纠偏增益（(cm/s)/deg） */
+#define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
+
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          60.0f   /* R30 圆弧转角达到 ±60° 后开启主路多路压黑检测，防 2 号水平段误触发 */
