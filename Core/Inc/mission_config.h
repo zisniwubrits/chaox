@@ -132,7 +132,7 @@ extern "C" {
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
 #define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        88.0f   /* 达到该转角直接出弧 */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 达到该转角直接出弧（含 90 ms 刹车惯性约 85°~86° 停稳） */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
