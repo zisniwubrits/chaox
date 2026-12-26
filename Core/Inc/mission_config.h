@@ -124,19 +124,20 @@ extern "C" {
 #define MISSION_T1_MERGE_MIN_CM            28.0f   /* 放宽最小并线距离，兼容 45° 斜穿落点偏后 */
 #define MISSION_T1_MERGE_FORCE_CM          38.0f   /* 转角到位后的强制并线最小距离（cm） */
 
-/* 任务一地图主导模式（编码器里程 + 陀螺仪闭环画轨迹 + 灰度锚点清零） */
+/* 任务一地图主导模式：水平段按里程入弧，R30 灰度循迹，按转角或 T 字口出弧。 */
 #define MISSION_MAP_GUIDED_T1              1U      /* 1U = 启用地图主导任务一 */
 #if (MISSION_MAP_GUIDED_T1 != 0U)
-#define MISSION_T1_ARC_DIFF_CMS            6.5f    /* 地图版 R30 单轮差速前馈（cm/s，外轮加、内轮减） */
+#define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
+#define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
+#define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        88.0f   /* 达到该转角直接出弧 */
+#define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
+#define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
+#define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
 #else
 #define MISSION_T1_ARC_DIFF_CMS            4.8f    /* 循迹版 R30 单轮差速前馈（cm/s） */
 #endif
 #define MISSION_MAP_T1_HORIZ_CM            14.0f   /* 45° 落点回正 0° 后到 R30 圆弧起点的剩余水平段距离（cm） */
-#define MISSION_MAP_R30_RADIUS_CM          30.0f   /* R30 圆弧半径（cm） */
-#define MISSION_MAP_R30_ARC_LEN_CM         47.1f   /* 1/4 圆弧标准弧长 π*30/2（cm） */
-#define MISSION_MAP_ARC_YAW_KP             0.55f   /* 圆弧里程-航向闭环纠偏增益（(cm/s)/deg） */
-#define MISSION_MAP_ARC_DIFF_MAX_CMS       12.0f   /* 叠加航向和灰度修正后的单轮差速幅值上限（cm/s） */
-#define MISSION_MAP_ARC_WHEEL_MAX_CMS      26.0f   /* R30 单轮目标速度上限（cm/s） */
 #define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
 
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */

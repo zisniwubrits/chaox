@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-- `mission_config.h` 按 `MISSION_MAP_GUIDED_T1` 区分 R30 差速前馈。地图版单独配置航向增益、差速和轮速上限。
-- 接口层与实现一致，GCC 14.2.1 构建 0 告警。
+- `mission_config.h` 为任务一地图版 R30 单独配置循迹速度、灰度增益、找线速度及出弧阈值。
+- 接口层与实现一致。
 - 手写头文件共 7 个：`motor.h`、`track.h`、`PID.h`、`vision_uart.h`、`mpu6050.h`、`mission_config.h`、`mission.h`；CubeMX 生成头文件新增 `usart.h`、`i2c.h`。
 - 接口更新：`track.h` 改为 `uint8_t Track_Read(void)` 返回有效帧标志、新增 `Track_ResetState()` 并清理了重复的 `Lost_Flag` 声明；`PID.h` 新增 `PID_Reset()`。
 
@@ -20,7 +20,7 @@
 
 ## 最近更新
 
-- 2026-12-26 提高地图版 R30 差速前馈和航向增益，放宽限幅，实际半径待标定。
+- 2026-12-26 地图版 R30 改用灰度循迹参数，移除里程推算航向的配置。
 - 2026-12-19 新增 `vision_uart.h`、`mpu6050.h`、`mission_config.h`、`mission.h` 及 CubeMX 生成的 `usart.h`、`i2c.h`。
 - 2026-12-19 更新 `track.h`（`Track_Read()` 返回有效帧标志、新增 `Track_ResetState()`、清理重复 `Lost_Flag` 声明）与 `PID.h`（新增 `PID_Reset()`）。
 - 2026-12-09 建立接口清单与"改三处"约定。

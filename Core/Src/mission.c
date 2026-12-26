@@ -217,9 +217,10 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
     return &kRingReturnTable[0];
 }
 
+static uint8_t s_arc_committed;
 #if (MISSION_MAP_GUIDED_T1 == 0U)
 /* 只在任务一水平段及 R30 使用，重找线不丢失已经走过的里程。 */
-static uint8_t s_scan_phase, s_rejoin_retry, s_arc_committed;
+static uint8_t s_scan_phase, s_rejoin_retry;
 static uint32_t s_last_line_tick;
 static float s_rejoin_dist, s_arc_diff;
 #endif
@@ -237,13 +238,15 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     {
         s_scan_phase = 0U;
     }
+#endif
     if (next_state == MISSION_T1_ARC_TO_MAIN)
     {
         s_arc_committed = 0U;
+#if (MISSION_MAP_GUIDED_T1 == 0U)
         s_arc_diff = 0.0f;
         s_last_line_tick = now;
-    }
 #endif
+    }
     s_state               = next_state;
     s_state_tick          = now;
     s_state_start_dist_cm = Encoder_GetDistanceCm();
@@ -531,32 +534,23 @@ static void Mission_DriveMapHeading(float target_yaw, float speed_cms, uint8_t u
     Motion_SetMode(MOTION_MODE_STRAIGHT);
 }
 
-/* 地图主导 R30 圆弧原语：按弧长计算理论目标航向角，陀螺仪航向闭环画圆弧，有线时叠加极轻柔灰度微调。 */
-static void Mission_DriveMapR30Arc(int8_t dir, float arc_s, float speed_cms)
+/* R30 有线时仅按滤波灰度纠偏，丢线时按已知弯向刹住内轮找线。 */
+static void Mission_TrackR30Arc(int8_t dir)
 {
-    float   target_deg = (float)dir * (arc_s / MISSION_MAP_R30_RADIUS_CM) * 57.29578f;
-    float   yaw_err;
-    float   diff;
-    uint8_t cnt;
-
-    target_deg = Mission_ClampF(target_deg, -90.0f, 90.0f);
-    yaw_err    = MPU6050_AngleDiff(target_deg, Motion_GetYawWrapped());
-    diff       = ((float)dir * MISSION_T1_ARC_DIFF_CMS) + (yaw_err * MISSION_MAP_ARC_YAW_KP);
-
-    cnt = Track_BlackCount();
-    if (Lost_Flag == 0U && cnt >= 1U && cnt <= 2U)
+    if (Lost_Flag != 0U)
     {
-        float trk_trim = Mission_ClampF((float)Track_Error * 0.5f, -1.2f, 1.2f);
-        diff += trk_trim;
+        Motion_SetTargetSpeed((dir < 0) ? MISSION_T1_ARC_RECOVER_OUTER_CMS : 0.0f,
+                              (dir > 0) ? MISSION_T1_ARC_RECOVER_OUTER_CMS : 0.0f);
+        Motion_SetMode(MOTION_MODE_RECOVER);
+        return;
     }
 
-    diff = Mission_ClampF(diff, -MISSION_MAP_ARC_DIFF_MAX_CMS, MISSION_MAP_ARC_DIFF_MAX_CMS);
-    {
-        float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, MISSION_MAP_ARC_WHEEL_MAX_CMS);
-        float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, MISSION_MAP_ARC_WHEEL_MAX_CMS);
-        Motion_SetTargetSpeed(left_cms, right_cms);
-        Motion_SetMode(MOTION_MODE_CURVE);
-    }
+    float speed = MISSION_T1_ARC_SPEED_CMS;
+    /* S0/S1 压黑时误差为正，左慢右快向左纠偏；S3/S4 压黑时向右纠偏。 */
+    float diff = Mission_ClampF(MISSION_T1_ARC_TRACK_KP * (float)Track_Error,
+                                -speed, speed);
+    Motion_SetTargetSpeed(speed - diff, speed + diff);
+    Motion_SetMode(MOTION_MODE_CURVE);
 }
 #else
 /* 运动中即捕即切：先平滑回正 0°，回正阶段必须先转到 |yaw| <= 8° 才允许 S1/S2/S3 捕线切入；
@@ -882,48 +876,44 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 Mission_EnterState(MISSION_FINISH, now);
                 break;
             }
+#else
+            if (elapsed >= MISSION_T1_ARC_TIMEOUT_MS)
+            {
+                Motion_StopAll();
+                Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
+                break;
+            }
 #endif
 
-            if (dist < MISSION_MAP_T1_HORIZ_CM)
+            if (s_arc_committed == 0U && dist < MISSION_MAP_T1_HORIZ_CM)
             {
                 s_bar_hit_cnt = 0U;
                 Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_CMS, 1U);
+                break;
             }
-            else
-            {
-                float arc_s = dist - MISSION_MAP_T1_HORIZ_CM;
-                float speed = (arc_s >= 35.0f) ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
+            s_arc_committed = 1U;
 
 #if (MISSION_STOP_AFTER_TASK1 == 0U)
-                float   turn = (float)dir * Motion_GetYawWrapped();
-                uint8_t cnt  = Track_BlackCount();
-
-                if (arc_s >= 36.0f && turn >= 72.0f)
-                {
-                    if (track_tick != 0U)
-                    {
-                        s_bar_hit_cnt = (cnt >= 3U) ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
-                    }
-                }
-                else
-                {
-                    s_bar_hit_cnt = 0U;
-                }
-
-                if (s_bar_hit_cnt >= 2U ||
-                    (arc_s >= 44.0f && turn >= 82.0f) ||
-                    turn >= 87.0f ||
-                    arc_s >= 50.0f ||
-                    elapsed >= MISSION_T1_ARC_TIMEOUT_MS)
-                {
-                    Motion_StopAll();
-                    Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
-                    break;
-                }
-#endif
-
-                Mission_DriveMapR30Arc(dir, arc_s, speed);
+            /* 航向只用于出弧。每个灰度采样周期至多计一次 T 字口。 */
+            float turn = (float)dir * Motion_GetYawWrapped();
+            if (turn < MISSION_T1_ARC_T_MIN_YAW_DEG)
+            {
+                s_bar_hit_cnt = 0U;
             }
+            else if (track_tick != 0U)
+            {
+                s_bar_hit_cnt = (Track_BlackCount() >= MISSION_T1_ARC_T_BLACK_MIN)
+                                ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
+            }
+
+            if (turn >= MISSION_T1_ARC_EXIT_YAW_DEG || s_bar_hit_cnt >= MISSION_T1_ARC_T_HITS)
+            {
+                Motion_StopAll();
+                Mission_EnterState(MISSION_T1_MERGE_MAIN, now);
+                break;
+            }
+#endif
+            Mission_TrackR30Arc(dir);
             break;
         }
 #else
