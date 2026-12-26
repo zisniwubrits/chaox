@@ -108,6 +108,9 @@ static uint16_t        s_diag_black_cnt      = 0U;
 static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
 static float           s_merge_seek_dist_cm  = 0.0f;
+static uint8_t         s_merge_settling      = 0U;
+static uint32_t        s_merge_settle_tick   = 0U;
+static float           s_merge_seek_yaw      = 0.0f;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
 
@@ -663,6 +666,138 @@ static void Mission_FollowR30(int8_t dir, float speed, uint8_t track_tick)
 }
 #endif
 
+/* 反转侧略快，车身中心微后收。过零后按实际航向误差换向。 */
+static void Mission_MergeTurn(float err)
+{
+    float scale = Mission_Fabs(err) / MISSION_MERGE_SLOW_DEG;
+    if (scale > 1.0f) scale = 1.0f;
+    if (scale < MISSION_MERGE_MIN_SCALE) scale = MISSION_MERGE_MIN_SCALE;
+
+    float reverse = -MISSION_MERGE_REVERSE_CMS * scale;
+    float forward = MISSION_MERGE_FORWARD_CMS * scale;
+    Motion_SetTargetSpeed((err > 0.0f) ? reverse : forward,
+                          (err > 0.0f) ? forward : reverse);
+    Motion_SetMode(MOTION_MODE_TURN);
+}
+
+static void Mission_MergeMain(uint32_t now, uint32_t elapsed, uint8_t track_tick)
+{
+    uint8_t on_line;
+
+    Track_ClearCrossFlag();
+
+    if (s_merge_phase == 0U)
+    {
+        Motion_StopAll();
+        if (elapsed >= MISSION_MERGE_BRAKE_MS)
+        {
+            s_merge_phase      = 1U;
+            s_merge_phase_tick = now;
+            s_merge_settling   = 0U;
+            s_line_hit_cnt     = 0U;
+            s_merge_seek_yaw   = (s_d1 == 2U) ? -MISSION_MERGE_SEEK_DEG : MISSION_MERGE_SEEK_DEG;
+        }
+        return;
+    }
+
+    if (s_merge_phase == 1U)
+    {
+        if (Motion_IsImuOnline() == 0U || MPU6050_IsOnline(60U) == 0U)
+        {
+            Motion_StopAll();
+            s_merge_phase_tick = now;
+            s_merge_settling   = 0U;
+            s_line_hit_cnt     = 0U;
+            return;
+        }
+
+        float err = MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped());
+        float abs_err = Mission_Fabs(err);
+        if (abs_err > MISSION_MERGE_S2_DEG)
+        {
+            s_line_hit_cnt = 0U;
+        }
+        else if (track_tick != 0U)
+        {
+            /* 只有 S2 可提前接管。最后一次单侧稳定见黑仅决定全白时找线方向。 */
+            uint8_t left  = Track_IsSensorBlackFiltered(0U) || Track_IsSensorBlackFiltered(1U);
+            uint8_t right = Track_IsSensorBlackFiltered(3U) || Track_IsSensorBlackFiltered(4U);
+            if (left != right)
+            {
+                s_merge_seek_yaw = left ? MISSION_MERGE_SEEK_DEG : -MISSION_MERGE_SEEK_DEG;
+            }
+            s_line_hit_cnt = Track_IsSensorBlack(2U) ? (uint8_t)(s_line_hit_cnt + 1U) : 0U;
+        }
+
+        if (abs_err > MISSION_MERGE_TOL_DEG ||
+            Mission_Fabs(Motion_GetGyroZ()) > MISSION_TURN_STOP_GZ_DPS)
+        {
+            s_merge_settling = 0U;
+        }
+        else if (s_merge_settling == 0U)
+        {
+            s_merge_settling = 1U;
+            s_merge_settle_tick = now;
+        }
+
+        if (s_line_hit_cnt < MISSION_MERGE_S2_HITS &&
+            (s_merge_settling == 0U || (uint32_t)(now - s_merge_settle_tick) < MISSION_TURN_SETTLE_MS))
+        {
+            if ((uint32_t)(now - s_merge_phase_tick) >= MISSION_MERGE_TURN_TIMEOUT_MS)
+            {
+                Motion_StopAll();
+                Mission_EnterState(MISSION_T1_LINE_FAULT, now);
+            }
+            else if (abs_err > MISSION_MERGE_TOL_DEG)
+            {
+                Mission_MergeTurn(err);
+            }
+            else
+            {
+                Motion_StopAll();
+                Motion_SetMode(MOTION_MODE_TURN);
+            }
+            return;
+        }
+
+        Motion_StopAll();
+        on_line = Track_BlackCount() != 0U;
+        if (!on_line)
+        {
+            s_merge_phase        = 2U;
+            s_merge_phase_tick   = now;
+            s_merge_seek_dist_cm = Encoder_GetDistanceCm();
+            return;
+        }
+    }
+    else
+    {
+        on_line = Track_BlackCount() != 0U;
+        if (!on_line && Encoder_GetDistanceCm() - s_merge_seek_dist_cm < MISSION_MERGE_SEEK_CM &&
+            (uint32_t)(now - s_merge_phase_tick) < MISSION_MERGE_SEEK_TIMEOUT_MS)
+        {
+            if (Motion_IsImuOnline() != 0U && MPU6050_IsOnline(60U) != 0U)
+            {
+                Motion_DriveHeadingSpeed(s_merge_seek_yaw, MISSION_MERGE_SEEK_CMS);
+            }
+            else
+            {
+                Motion_StopAll();
+            }
+            return;
+        }
+        Motion_StopAll();
+    }
+
+    /* 全白时保留 Lost_Flag，让任务二直接按 0° 保向。 */
+    if (on_line)
+    {
+        Track_ResetState();
+    }
+    PID_Reset();
+    Mission_EnterState(MISSION_T2_TO_MARK2, now);
+}
+
 /* 阶段 1：1 号识别 + 45° 空白穿越 + 2/3 号水平段与 R30 圆弧汇回主路 */
 static void Mission_RunTask1_GapAndArc(uint32_t now,
                                        uint32_t elapsed,
@@ -1046,113 +1181,8 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 #endif
 
         case MISSION_T1_MERGE_MAIN:
-        {
-            float abs_yaw = Mission_Fabs(Motion_GetYawWrapped());
-
-            Track_ClearCrossFlag();
-
-            if (s_merge_phase == 0U)
-            {
-                /* 子阶段 0：短刹车消圆弧惯性（60 ms） */
-                Motion_StopAll();
-                if (elapsed >= MISSION_MERGE_BRAKE_MS)
-                {
-                    s_merge_phase      = 1U;
-                    s_merge_phase_tick = now;
-                    s_line_hit_cnt     = 0U;
-                    Motion_ResetTurn(now);
-                }
-            }
-            else if (s_merge_phase == 1U)
-            {
-                /* 子阶段 1：原地差速转向回正至 0.0f，避免单轮前绕冲过主线 */
-                uint8_t center_hit = (Track_IsSensorBlack(1U) != 0U ||
-                                      Track_IsSensorBlack(2U) != 0U ||
-                                      Track_IsSensorBlack(3U) != 0U) ? 1U : 0U;
-                uint8_t turn_done;
-
-                if (track_tick != 0U)
-                {
-                    if (abs_yaw <= 12.0f && center_hit != 0U)
-                    {
-                        if (s_line_hit_cnt < 0xFFU)
-                        {
-                            s_line_hit_cnt++;
-                        }
-                    }
-                    else
-                    {
-                        s_line_hit_cnt = 0U;
-                    }
-                }
-
-                if (s_line_hit_cnt >= 3U)
-                {
-                    Track_ResetState();
-                    PID_Reset();
-                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
-                    break;
-                }
-
-                turn_done = Motion_TurnToHeadingCore(0.0f, MISSION_MERGE_TURN_PWM, now);
-                if (turn_done != 0U ||
-                    (abs_yaw <= 6.0f && Mission_Fabs(Motion_GetGyroZ()) <= MISSION_TURN_STOP_GZ_DPS) ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 1800U)
-                {
-                    if (Track_BlackCount() > 0U)
-                    {
-                        Track_ResetState();
-                        PID_Reset();
-                        Mission_EnterState(MISSION_T2_TO_MARK2, now);
-                    }
-                    else
-                    {
-                        /* 回正后全白：切入子阶段 2 慢速斜切靠回主线 */
-                        Motion_StopAll();
-                        Motion_ResetSpeedPid();
-                        s_merge_phase        = 2U;
-                        s_merge_phase_tick   = now;
-                        s_merge_seek_dist_cm = Encoder_GetDistanceCm();
-                        s_line_hit_cnt       = 0U;
-                    }
-                }
-            }
-            else
-            {
-                /* 子阶段 2：全白兜底慢速向主线侧轻微斜切回靠 */
-                float seek_yaw  = (s_d1 == 2U) ? 12.0f : -12.0f;
-                float seek_dist = Encoder_GetDistanceCm() - s_merge_seek_dist_cm;
-
-                if (track_tick != 0U)
-                {
-                    if (Track_BlackCount() > 0U)
-                    {
-                        if (s_line_hit_cnt < 0xFFU)
-                        {
-                            s_line_hit_cnt++;
-                        }
-                    }
-                    else
-                    {
-                        s_line_hit_cnt = 0U;
-                    }
-                }
-
-                if (s_line_hit_cnt >= 2U ||
-                    seek_dist >= 10.0f ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 1200U)
-                {
-                    Track_ResetState();
-                    PID_Reset();
-                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
-                }
-                else
-                {
-                    Motion_DriveHeadingSpeed(seek_yaw, 10.0f);
-                }
-            }
+            Mission_MergeMain(now, elapsed, track_tick);
             break;
-        }
 
         default:
             break;
