@@ -223,7 +223,17 @@ void Motion_RunSpeedLoop10ms(void)
         }
         else
         {
-            LeftMotor_Back(Motion_ClampI16((int32_t)(-out_l + 0.5f), 0, MISSION_SPD_PWM_MAX));
+            /* 方向低时反转驱动力随 CCR 增大。抵消 motor.c 的 999-pwm 换算
+             * （SPEED_SCALE_PCT=100），零幅值用 H:H 刹车，不能调用 Back(0)。 */
+            int16_t duty = Motion_ClampI16((int32_t)(-out_l + 0.5f), 0, MISSION_SPD_PWM_MAX);
+            if (duty == 0)
+            {
+                LeftMotor(0);
+            }
+            else
+            {
+                LeftMotor_Back(MISSION_MOTOR_PWM_MAX - duty);
+            }
         }
     }
 
@@ -253,7 +263,15 @@ void Motion_RunSpeedLoop10ms(void)
         }
         else
         {
-            RightMotor_Back(Motion_ClampI16((int32_t)(-out_r + 0.5f), 0, MISSION_SPD_PWM_MAX));
+            int16_t duty = Motion_ClampI16((int32_t)(-out_r + 0.5f), 0, MISSION_SPD_PWM_MAX);
+            if (duty == 0)
+            {
+                RightMotor(0);
+            }
+            else
+            {
+                RightMotor_Back(MISSION_MOTOR_PWM_MAX - duty);
+            }
         }
     }
 }
@@ -427,14 +445,10 @@ void Motion_FollowCurve(uint8_t track_updated,
     Motion_FollowLine(track_updated, base_cms, NULL, expected_dir, state_elapsed);
 }
 
-/* 4. IMU 闭环原地转向核心：单次连续顺滑 PD 驱动 + 惯性前瞻提前收油滑停（支持指定最大 PWM） */
+/* 4. IMU 航向 PD + 编码器速度环原地自转。保留 max_pwm 参数用于选档。 */
 uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now)
 {
     uint32_t turn_elapsed = (uint32_t)(now - s_turn_start_tick);
-
-    /* 原地转向由 PWM 直接闭环控制，确保速度环不会覆盖输出 */
-    s_speed_ctrl_active = 0U;
-    s_motion_mode       = MOTION_MODE_TURN;
 
     if (turn_elapsed >= MISSION_TURN_TIMEOUT_MS)
     {
@@ -443,8 +457,9 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
     }
 
     /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
-    if (MPU6050_IsOnline(60U) == 0U)
+    if (s_imu_online == 0U || MPU6050_IsOnline(60U) == 0U)
     {
+        s_turn_settling = 0U;
         Motion_StopAll();
         return 0U;
     }
@@ -489,30 +504,12 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
         return 0U;
     }
 
-    /* 连续平滑驱动 + 起转软斜坡 */
-    int16_t pwm = Motion_ClampI16((int32_t)(Motion_Fabs(pd_err) * MISSION_TURN_KP),
-                                  MISSION_TURN_MIN_PWM,
-                                  max_pwm);
-
-    if (turn_elapsed < MISSION_TURN_RAMP_MS && pwm > 400)
-    {
-        int32_t ramp_pwm = 400 + (((int32_t)(pwm - 400) * (int32_t)turn_elapsed) / (int32_t)MISSION_TURN_RAMP_MS);
-        pwm = (int16_t)ramp_pwm;
-    }
-
-    if (err > 0.0f)
-    {
-        /* 逆时针左转：左轮后退 + 右轮前进 */
-        LeftMotor_Back(pwm);
-        RightMotor(pwm);
-    }
-    else
-    {
-        /* 顺时针右转：左轮前进 + 右轮后退 */
-        LeftMotor(pwm);
-        RightMotor_Back(pwm);
-    }
-
+    float vmax = (max_pwm < MISSION_TURN_MAX_PWM) ? MISSION_TURN_SLOW_MAX_CMS
+                                                  : MISSION_TURN_MAX_CMS;
+    float v = Motion_ClampF(Motion_Fabs(pd_err) * MISSION_TURN_KP, MISSION_TURN_MIN_CMS, vmax);
+    if (err < 0.0f) v = -v;
+    Motion_SetTargetSpeed(-v, v);
+    s_motion_mode = MOTION_MODE_TURN;
     return 0U;
 }
 

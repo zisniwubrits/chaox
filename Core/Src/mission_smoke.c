@@ -165,7 +165,7 @@ static void ImuSmoke_SyncTelemetry(void)
 
 static void ImuSmoke_EnterFault(uint32_t now)
 {
-    Motor_Stop();
+    Motion_StopAll();
     g_imu_smoke_ok   = 0U;
     s_smoke_state    = IMU_SMOKE_FAULT;
     s_smoke_led_tick = now;
@@ -185,7 +185,7 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     int      len;
 #endif
 
-    Motor_Stop();
+    Motion_StopAll();
     Smoke_BuzzerSet(0U);
 
     g_imu_smoke_ok       = 0U;
@@ -283,6 +283,10 @@ void Mission_ImuSmokeTest_Init(uint8_t enable_motor_test)
     s_smoke_fault_print_cnt = 0U;
 #endif
     Motion_ResetTurn(now);
+    if (s_smoke_motor_enable != 0U)
+    {
+        Encoder_Init();
+    }
 
     s_smoke_state = (s_smoke_motor_enable != 0U) ? IMU_SMOKE_MOTOR_WAIT_START : IMU_SMOKE_HAND_TURN;
 }
@@ -291,6 +295,7 @@ void Mission_ImuSmokeTest_Step(void)
 {
     uint32_t now = HAL_GetTick();
     uint32_t elapsed = (uint32_t)(now - s_smoke_state_tick);
+    uint8_t speed_tick = 0U;
 
     if (s_smoke_state == IMU_SMOKE_FAULT)
     {
@@ -332,6 +337,11 @@ void Mission_ImuSmokeTest_Step(void)
     {
         s_smoke_last_imu_tick = now;
         (void)MPU6050_Update();
+        if (s_smoke_motor_enable != 0U)
+        {
+            Encoder_Update();
+            speed_tick = 1U;
+        }
         ImuSmoke_SyncTelemetry();
     }
 
@@ -495,6 +505,11 @@ void Mission_ImuSmokeTest_Step(void)
             Smoke_LedSet(1U);
             break;
         }
+    }
+
+    if (speed_tick != 0U)
+    {
+        Motion_RunSpeedLoop10ms();
     }
 }
 

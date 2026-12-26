@@ -38,9 +38,8 @@ extern "C" {
 #define MISSION_ARC_BASE_PWM               375     /* 兼容保留：圆弧内慢速滚动基准 PWM */
 #define MISSION_ARC_SLOW_OUTER_PWM         435     /* 兼容保留：圆弧末端降速外轮上限 */
 #define MISSION_ARC_CRUISE_OUTER_PWM       445     /* 兼容保留：圆弧全程巡航外轮上限 */
-#define MISSION_TURN_MIN_PWM               420     /* 原地闭环转向最小 PWM（连续顺滑驱动下限） */
-#define MISSION_TURN_MAX_PWM               480     /* 原地闭环转向最大 PWM（连续顺滑驱动上限） */
-#define MISSION_MERGE_TURN_PWM             440     /* 交界处低速柔和转向 PWM（比常规 480 更慢更稳） */
+#define MISSION_TURN_MAX_PWM               480     /* 兼容 max_pwm 参数，仅用于选择常速档 */
+#define MISSION_MERGE_TURN_PWM             440     /* 兼容旧版水平段搜线，选择慢速档 */
 #define MISSION_MERGE_PIVOT_PWM            470     /* 交界处单侧前进直角转弯 PWM */
 #define MISSION_MOTOR_PWM_MAX              999     /* 电机驱动 PWM 上限 */
 
@@ -66,14 +65,16 @@ extern "C" {
 #define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
 #define MISSION_SOFT_TAKEOVER_MS           160U    /* 转向切回直道后前 160 ms 软接管限速 */
 
-/* 原地闭环单次连续顺滑 PD 转向参数 */
-#define MISSION_TURN_KP                    4.5f    /* 原地转向比例增益（PWM / deg） */
+/* 原地转向：航向 PD 给出等速反向的轮速目标，编码器 PI 控制两侧电机 */
+#define MISSION_TURN_KP                    0.30f   /* 单轮目标速度增益（(cm/s)/deg） */
+#define MISSION_TURN_MIN_CMS               6.0f
+#define MISSION_TURN_MAX_CMS               13.0f
+#define MISSION_TURN_SLOW_MAX_CMS          10.0f
 #define MISSION_TURN_KD                    0.14f   /* 角速度前瞻刹车系数（s，连续前瞻提前收油滑停） */
 #define MISSION_TURN_STOP_GZ_DPS           15.0f   /* 判定已基本停稳的角速度阈值（°/s） */
-#define MISSION_TURN_RAMP_MS               120U    /* 原地转向起转软斜坡时间（ms） */
-#define MISSION_TURN_TOL_DEG               5.0f    /* 转向到位容差（deg，一次滑停落入 ±5° 内直接确认到位） */
-#define MISSION_TURN_SETTLE_MS             80U     /* 容差内停稳保持时间（ms，稳定后确认到位） */
-#define MISSION_TURN_TIMEOUT_MS            3000U   /* 单次转向最大超时保护（ms） */
+#define MISSION_TURN_TOL_DEG               5.0f    /* 转向进入停稳判定的角度容差（deg） */
+#define MISSION_TURN_SETTLE_MS             60U     /* 容差内停稳保持时间（ms，稳定后确认到位） */
+#define MISSION_TURN_TIMEOUT_MS            2200U   /* 单次转向最大超时保护（ms） */
 
 /* 上电静止陀螺仪零偏校准与发车延迟 */
 #define MISSION_CALIB_SAMPLES              200U    /* Z 轴零偏校准采样点数 */
@@ -105,6 +106,7 @@ extern "C" {
 #error "MISSION_MARK1_WINDOW_MS must be 2..8"
 #endif
 #define MISSION_DIST_MARK1_TO_GAP_CM       15.0f   /* 1 号短横线到断线端距离 */
+#define MISSION_T1_GAP_BRAKE_MS            60U     /* 断线端对齐后先刹停，再原地转 45° */
 #define MISSION_T1_GAP_TURN_DEG            45.0f   /* 任务一断线端穿越空白区转向角（deg，闭环里程 + IMU 标准 45°） */
 #define MISSION_DIST_GAP_CM                45.0f   /* 第一处 45° 空白区名义长度 */
 #define MISSION_DIST_GAP_MIN_CM            8.0f    /* 空白区盲走最小门控（8 cm 足够离开断线端，绝不屏蔽 2/3 号线） */

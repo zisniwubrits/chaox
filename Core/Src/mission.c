@@ -578,6 +578,7 @@ static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t tra
         {
             if (++s_line_hit_cnt >= MISSION_T1_CAPTURE_MS)
             {
+                Motion_StopAll();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
@@ -592,6 +593,7 @@ static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t tra
 
     if (elapsed >= MISSION_T1_SEARCH_MS || !MPU6050_IsOnline(60U))
     {
+        Motion_StopAll();
         Track_ResetState();
         PID_Reset();
         Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
@@ -601,6 +603,7 @@ static void Mission_SearchHorizontal(uint32_t now, uint32_t elapsed, uint8_t tra
     /* 刚进入时车身已在 ±8° 内且中三路见黑：原地等待计满 4 ms 无缝切入，不启动摆头。 */
     if (s_scan_phase == 0U && abs_yaw <= MISSION_ALIGN0_EARLY_YAW_DEG && capture_ok != 0U)
     {
+        Motion_StopAll();
         return;
     }
 
@@ -767,6 +770,8 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 Motion_StopAll();
                 s_target_yaw = (s_d1 == 2U) ? MISSION_T1_GAP_TURN_DEG : -MISSION_T1_GAP_TURN_DEG;
                 Mission_EnterState(MISSION_T1_TURN_45, now);
+                /* 刹停时间不占用自转超时窗口。 */
+                Motion_ResetTurn(now + MISSION_T1_GAP_BRAKE_MS);
             }
             break;
         }
@@ -774,6 +779,11 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
         case MISSION_T1_TURN_45:
         {
             Track_ClearCrossFlag();
+            if (elapsed < MISSION_T1_GAP_BRAKE_MS)
+            {
+                Motion_StopAll();
+                break;
+            }
             if (Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
                 Track_ResetState();
@@ -849,6 +859,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 (abs_yaw <= 5.0f && Mission_Fabs(Motion_GetGyroZ()) <= 15.0f) ||
                 elapsed >= 1800U)
             {
+                Motion_StopAll();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
