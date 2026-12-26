@@ -550,10 +550,10 @@ static void Mission_DriveMapR30Arc(int8_t dir, float arc_s, float speed_cms)
         diff += trk_trim;
     }
 
-    diff = Mission_ClampF(diff, -9.5f, 9.5f);
+    diff = Mission_ClampF(diff, -MISSION_MAP_ARC_DIFF_MAX_CMS, MISSION_MAP_ARC_DIFF_MAX_CMS);
     {
-        float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, 21.0f);
-        float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, 21.0f);
+        float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, MISSION_MAP_ARC_WHEEL_MAX_CMS);
+        float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, MISSION_MAP_ARC_WHEEL_MAX_CMS);
         Motion_SetTargetSpeed(left_cms, right_cms);
         Motion_SetMode(MOTION_MODE_CURVE);
     }
