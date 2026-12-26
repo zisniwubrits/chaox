@@ -180,7 +180,7 @@ extern "C" {
 #define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
 
 /* 通用特征检测滤波与转弯圆心对齐参数 */
-#define MISSION_CROSS_BLACK_MIN_CNT        4U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 4 路压黑持续 2 ms） */
+#define MISSION_CROSS_BLACK_MIN_CNT        3U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 3 路压黑持续 2 ms） */
 #define MISSION_CROSS_REARM_MS             60U     /* 横线/路口重武装：需先连续 60 ms 稳定窄线（1..2 路压黑） */
 #define MISSION_GAP_WHITE_CONFIRM_MS       35U     /* 断线端确认所需连续全白时长（ms，防起步微摆提前转弯） */
 #define MISSION_GAP_PIVOT_ALIGN_MS         280U    /* 检测到断线端后沿 0° 继续前移时长（ms，对齐断线端旋转轴心） */
