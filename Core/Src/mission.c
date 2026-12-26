@@ -336,14 +336,14 @@ static void Mission_LogStep(uint32_t now)
 }
 #endif
 
-/* 横线/路口窄线重武装（1 ms 节拍）：需先连续 60 ms 稳定窄线（1..2 路压黑）才允许触发下一次横线/路口 */
+/* 横线/路口重武装（1 ms 节拍）：需先连续 60 ms 脱离宽横线（0..2 路压黑，兼容细黑线落入探头缝隙呈全白）才允许触发下一次横线/路口 */
 static void Mission_UpdateCrossRearm(uint8_t track_tick)
 {
     if (track_tick != 0U && s_cross_rearmed == 0U)
     {
         uint8_t cnt = Track_BlackCount();
 
-        if (cnt >= 1U && cnt <= 2U)
+        if (cnt <= 2U)
         {
             if (s_narrow_cnt < 0xFFFFU)
             {
