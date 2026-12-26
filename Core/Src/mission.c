@@ -1266,6 +1266,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
 
                 if (align_dist >= MISSION_PENT_CORNER_ALIGN_CM ||
+                    dist >= (MISSION_MAP_T2_BRANCH_CM + 2.0f) ||
                     (uint32_t)(now - s_pent_corner_tick) >= 1200U)
                 {
                     Motion_StopAll();
@@ -1296,7 +1297,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 break;
             }
 
-            if (dist >= (MISSION_DIST_BRANCH_CM + 4.0f) ||
+            if (dist >= MISSION_MAP_T2_BRANCH_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 10.0f) * 2U))
             {
                 Motion_StopAll();
@@ -1337,88 +1338,23 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             float spd      = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                              ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
-            if (s_pent_align_active != 0U)
+            Track_ClearCrossFlag();
+
+            if (dist >= MISSION_MAP_PENT_EDGE_CM ||
+                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 12.0f) * 2U))
             {
-                float align_dist = Encoder_GetDistanceCm() - s_pent_corner_dist_cm;
-
-                Track_ClearCrossFlag();
-                Motion_DriveHeadingSpeed(edge_yaw, MISSION_SPEED_ALIGN_CMS);
-
-                if (align_dist >= MISSION_PENT_CORNER_ALIGN_CM ||
-                    (uint32_t)(now - s_pent_corner_tick) >= 1200U)
+                Motion_StopAll();
+                s_pent_edge++;
+                if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
                 {
-                    Motion_StopAll();
-                    s_pent_align_active = 0U;
-                    s_pent_edge++;
-                    if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
-                    {
-                        Mission_EnterState(MISSION_T2_PENT_TURN, now);
-                    }
-                    else
-                    {
-                        s_target_yaw = (s_d2 == 4U) ? -90.0f : 90.0f;
-                        Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
-                    }
-                }
-                break;
-            }
-
-            if (dist < 22.0f)
-            {
-                Track_ClearCrossFlag();
-                s_bar_hit_cnt   = 0U;
-                s_gap_white_cnt = 0U;
-            }
-            else
-            {
-                uint8_t corner_hit = 0U;
-
-                if (track_tick != 0U)
-                {
-                    if (Track_IsAllWhite() != 0U)
-                    {
-                        if (s_gap_white_cnt < 0xFFFFU)
-                        {
-                            s_gap_white_cnt++;
-                        }
-                    }
-                    else
-                    {
-                        s_gap_white_cnt = 0U;
-                    }
-                }
-
-                if (s_pent_edge < (MISSION_PENT_EDGE_COUNT - 1U))
-                {
-                    Track_ClearCrossFlag();
-                    if (s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        dist >= 43.0f ||
-                        elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
-                    {
-                        corner_hit = 1U;
-                    }
+                    Mission_EnterState(MISSION_T2_PENT_TURN, now);
                 }
                 else
                 {
-                    uint8_t t_hit = Mission_CheckCrossBar(track_tick);
-                    if (t_hit != 0U ||
-                        s_gap_white_cnt >= MISSION_PENT_WHITE_CONFIRM_MS ||
-                        dist >= 43.0f ||
-                        elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 10.0f) * 2U))
-                    {
-                        corner_hit = 1U;
-                    }
+                    s_target_yaw = (s_d2 == 4U) ? -90.0f : 90.0f;
+                    Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
                 }
-
-                if (corner_hit != 0U)
-                {
-                    Track_ClearCrossFlag();
-                    s_pent_align_active   = 1U;
-                    s_pent_corner_tick    = now;
-                    s_pent_corner_dist_cm = Encoder_GetDistanceCm();
-                    Motion_DriveHeadingSpeed(edge_yaw, MISSION_SPEED_ALIGN_CMS);
-                    break;
-                }
+                break;
             }
 
             Mission_DriveMapHeading(edge_yaw, spd, 1U);
