@@ -144,21 +144,7 @@ extern "C" {
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          60.0f   /* R30 圆弧转角达到 ±60° 后开启主路多路压黑检测，防 2 号水平段误触发 */
 #define MISSION_ARC_FORCE_YAW_DEG          70.0f   /* R30 圆弧转角达到 ±70° 强制进入直角弯汇入主路 */
-/* 任务一并线专用，转向轮速按航向误差等比缩小。 */
-#define MISSION_MERGE_BRAKE_MS             110U
-#define MISSION_MERGE_REVERSE_CMS          9.0f
-#define MISSION_MERGE_FORWARD_CMS          5.0f
-#define MISSION_MERGE_SLOW_DEG             25.0f
-#define MISSION_MERGE_MIN_SCALE            0.5f
-#define MISSION_MERGE_TOL_DEG              6.0f
-#define MISSION_MERGE_S2_DEG               8.0f
-#define MISSION_MERGE_S2_HITS              3U      /* S2 连续压黑帧数，1 ms 一帧 */
-#define MISSION_MERGE_TURN_TIMEOUT_MS      7000U   /* 未回正则停车保护 */
-#define MISSION_MERGE_SEEK_DEG             8.0f
-#define MISSION_MERGE_SEEK_CMS             8.0f
-#define MISSION_MERGE_SEEK_CM              6.0f
-#define MISSION_MERGE_SEEK_TIMEOUT_MS      900U
-
+#define MISSION_MERGE_BRAKE_MS             90U     /* 出弧后刹停 90 ms，再原地自转回正 */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 2.5f   /* 汇入主路 0° 后到 2 号短横线最小门控距离（约 90 ms，仅清出交界口） */
