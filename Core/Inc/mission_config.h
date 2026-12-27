@@ -140,10 +140,11 @@ extern "C" {
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
+#define MISSION_MAP_T1_HORIZ_MIN_CM        4.0f    /* 水平段最小直行距离（cm），达到后允许按灰度内偏提前入弧 */
+#define MISSION_MAP_T1_HORIZ_CM            8.0f    /* 水平段强制入弧里程上限兜底（cm） */
 #else
 #define MISSION_T1_ARC_DIFF_CMS            4.8f    /* 循迹版 R30 单轮差速前馈（cm/s） */
 #endif
-#define MISSION_MAP_T1_HORIZ_CM            14.0f   /* 45° 落点回正 0° 后到 R30 圆弧起点的剩余水平段距离（cm） */
 #define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
 
 /* 仅任务二并线至十字对齐的主直道，支线与五边形仍用轻微灰度修正。 */

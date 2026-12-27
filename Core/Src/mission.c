@@ -931,9 +931,19 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
             if (s_arc_committed == 0U && dist < MISSION_MAP_T1_HORIZ_CM)
             {
-                s_bar_hit_cnt = 0U;
-                Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_CMS, 1U);
-                break;
+                if (dist >= MISSION_MAP_T1_HORIZ_MIN_CM &&
+                    Track_BlackCount() != 0U &&
+                    Lost_Flag == 0U &&
+                    ((int16_t)dir * (int16_t)Track_Error) >= 2)
+                {
+                    s_arc_committed = 1U;
+                }
+                else
+                {
+                    s_bar_hit_cnt = 0U;
+                    Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_CMS, 1U);
+                    break;
+                }
             }
             s_arc_committed = 1U;
 
