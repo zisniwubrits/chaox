@@ -135,7 +135,7 @@ extern "C" {
 #define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        89.0f   /* 末段降速后滑行变短，贴近 90° 再刹停回正，避免落偏左 */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        87.2f   /* 末段降速后滑行变短，贴近 90° 再刹停回正，避免落偏左 */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
@@ -172,6 +172,8 @@ extern "C" {
 #define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm，沿用 59c7dba 实车验证值） */
 #define MISSION_MAP_T2_BRANCH_BACK_CM      10.0f   /* 出五边形转回支线后返程的最大里程保护（cm，优先由主路十字在 ≥1.0 cm 后触发） */
 #define MISSION_T2_BRANCH_BACK_MIN_CM      1.0f    /* 返程支线开启主路十字检测的最小里程门控（cm，实测主路十字在 2.3~3.4 cm） */
+#define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 20.0f  /* 十字路口转进支线距目标角 ±20° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_BRANCH_MIN_MS       150U   /* 十字路口转进支线见线提前停转的最小驻留时长（ms），防刚起步在主路上误触发 */
 #define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  25.0f   /* 支线回主路转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */
 

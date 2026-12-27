@@ -82,6 +82,7 @@ static uint32_t        s_recog_retry_tick = 0U;
 
 /* 任务流程辅助变量 */
 static float           s_target_yaw          = 0.0f;
+static float           s_t2_branch_out_yaw   = 0.0f;
 static float           s_t2_branch_back_yaw  = 0.0f;
 static float           s_arc_start_yaw       = 0.0f;
 static float           s_state_start_dist_cm = 0.0f;
@@ -1410,14 +1411,21 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
         case MISSION_T2_TURN_BRANCH:
         {
+            uint8_t line_stop;
+
             Track_ClearCrossFlag();
             if (elapsed < MISSION_T1_GAP_BRAKE_MS)
             {
                 Motion_StopAll();
                 break;
             }
-            if (Motion_TurnToHeading(s_target_yaw, now) != 0U)
+            line_stop = (elapsed >= MISSION_T2_TURN_BRANCH_MIN_MS &&
+                         Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_T2_TURN_BRANCH_LINE_WIN_DEG &&
+                         Track_IsSensorBlackFiltered(2U) != 0U) ? 1U : 0U;
+            if (line_stop != 0U || Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
+                Motion_StopAll();
+                s_t2_branch_out_yaw = Motion_GetYawWrapped();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T2_BRANCH_OUT, now);
@@ -1431,13 +1439,15 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             if (dist >= MISSION_MAP_T2_BRANCH_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 10.0f) * 2U))
             {
+                float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
+
                 Motion_StopAll();
-                s_target_yaw = (s_d2 == 4U) ? MISSION_PENT_ENTRY_YAW_DEG : -MISSION_PENT_ENTRY_YAW_DEG;
+                s_target_yaw = Mission_Wrap180(s_t2_branch_out_yaw - 54.0f * dir);
                 Mission_EnterState(MISSION_T2_PENT_TURN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackSpeed(s_target_yaw, track_updated, MISSION_SPEED_ARC_CMS);
+            Motion_FollowSolidWithFallbackSpeed(s_t2_branch_out_yaw, track_updated, MISSION_SPEED_ARC_CMS);
             break;
         }
 
