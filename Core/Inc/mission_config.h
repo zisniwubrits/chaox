@@ -129,6 +129,7 @@ extern "C" {
 /* 任务一地图主导模式：水平段按里程入弧，R30 灰度循迹，按转角或 T 字口出弧。 */
 #define MISSION_MAP_GUIDED_T1              1U      /* 1U = 启用地图主导任务一 */
 #if (MISSION_MAP_GUIDED_T1 != 0U)
+#define MISSION_T1_ALIGN0_TIMEOUT_MS       950U    /* T1_ALIGN_0（45° 回正）独立短超时防过转兜底（ms，正常 650~720 ms 完成） */
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
 #define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */

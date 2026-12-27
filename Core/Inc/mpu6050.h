@@ -45,6 +45,18 @@ extern "C" {
 #define MPU6050_GZ_MAX_DPS              320.0f       /* 去零偏后超出该幅值的 Z 轴角速度视为无效帧 */
 #endif
 
+#ifndef MPU6050_GZ_MAX_ABS_DPS
+#define MPU6050_GZ_MAX_ABS_DPS          300.0f       /* 单帧物理绝对值上限（°/s），超出视为硬毛刺 */
+#endif
+
+#ifndef MPU6050_GZ_MAX_STEP_DPS
+#define MPU6050_GZ_MAX_STEP_DPS         160.0f       /* 单帧 10 ms 跳变上限（°/s），超出视为跳变毛刺 */
+#endif
+
+#ifndef MPU6050_GZ_GLITCH_MAX_STREAK
+#define MPU6050_GZ_GLITCH_MAX_STREAK    3U           /* 连续跳变拒帧上限，防永久锁死 */
+#endif
+
 #ifndef MPU6050_MAX_DT_S
 #define MPU6050_MAX_DT_S                0.1f         /* 航向积分单步最大 dt 限幅（s） */
 #endif

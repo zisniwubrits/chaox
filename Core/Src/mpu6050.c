@@ -1,5 +1,6 @@
 #include "mpu6050.h"
 #include "i2c.h"
+#include <math.h>
 
 /*
  * MPU6050 I2C4 驱动与 Z 轴陀螺仪航向积分实现。
@@ -20,9 +21,12 @@ static MPU6050_Data_t  s_data             = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
 static MPU6050_Stats_t s_stats            = {0U, 0U, 0U, 0U, 0U, 0U};
 static float           s_gyro_z_bias_dps  = 0.0f;
 static float           s_prev_gz_dps      = 0.0f;
+static float           s_prev_valid_gz    = 0.0f;
 static uint32_t        s_last_update_tick  = 0U;
 static uint32_t        s_last_recover_tick = 0U;
 static uint8_t         s_has_prev_sample   = 0U;
+static uint8_t         s_has_valid_gz      = 0U;
+static uint8_t         s_glitch_streak     = 0U;
 static uint8_t         s_has_recovered     = 0U;
 static uint8_t         s_consec_err        = 0U;
 
@@ -292,13 +296,31 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
     int16_t gz_raw   = MPU6050_CombineInt16(raw[12], raw[13]);
 
     float gz_dps = ((float)gz_raw / MPU6050_GYRO_SENS_500DPS) - s_gyro_z_bias_dps;
-    if (gz_dps > MPU6050_GZ_MAX_DPS || gz_dps < -MPU6050_GZ_MAX_DPS)
+    if (fabsf(gz_dps) > MPU6050_GZ_MAX_ABS_DPS)
     {
-        /* 切断梯形积分，保留上次有效数据及时间，避免用零角速度误判转向已停稳。 */
-        s_prev_gz_dps      = 0.0f;
-        s_last_update_tick = now;
-        s_has_prev_sample  = 0U;
-        return HAL_ERROR;
+        /* 单帧硬毛刺：丢弃该采样并沿用上一有效角速度积分 */
+        gz_dps = s_prev_valid_gz;
+    }
+    else if (s_has_valid_gz != 0U &&
+             fabsf(gz_dps - s_prev_valid_gz) > MPU6050_GZ_MAX_STEP_DPS)
+    {
+        if (s_glitch_streak < MPU6050_GZ_GLITCH_MAX_STREAK)
+        {
+            s_glitch_streak++;
+            gz_dps = s_prev_valid_gz;
+        }
+        else
+        {
+            /* 连续跳变达到上限，重新同步防永久锁死 */
+            s_prev_valid_gz = gz_dps;
+            s_glitch_streak = 0U;
+        }
+    }
+    else
+    {
+        s_prev_valid_gz = gz_dps;
+        s_has_valid_gz  = 1U;
+        s_glitch_streak = 0U;
     }
 
     s_data.ax_g   = (float)ax_raw / MPU6050_ACCEL_SENS_2G;
@@ -375,9 +397,12 @@ HAL_StatusTypeDef MPU6050_Init(void)
 
     s_gyro_z_bias_dps   = 0.0f;
     s_prev_gz_dps       = 0.0f;
+    s_prev_valid_gz     = 0.0f;
     s_last_update_tick  = 0U;
     s_last_recover_tick = 0U;
     s_has_prev_sample   = 0U;
+    s_has_valid_gz      = 0U;
+    s_glitch_streak     = 0U;
     s_has_recovered     = 0U;
     s_consec_err        = 0U;
 
@@ -460,7 +485,10 @@ HAL_StatusTypeDef MPU6050_CalibrateGyroZ(uint16_t samples, uint16_t interval_ms)
     s_gyro_z_bias_dps  = ((float)sum / (float)n) / MPU6050_GYRO_SENS_500DPS;
     s_stats.calibrated = 1U;
     s_prev_gz_dps      = 0.0f;
+    s_prev_valid_gz    = 0.0f;
     s_has_prev_sample  = 0U;
+    s_has_valid_gz     = 0U;
+    s_glitch_streak    = 0U;
 
     return HAL_OK;
 }
@@ -500,7 +528,10 @@ void MPU6050_ResetYaw(float yaw_deg)
 {
     s_data.yaw_deg    = yaw_deg;
     s_prev_gz_dps     = 0.0f;
+    s_prev_valid_gz   = 0.0f;
     s_has_prev_sample = 0U;
+    s_has_valid_gz    = 0U;
+    s_glitch_streak   = 0U;
 }
 
 /* 获取连续展开航向角（°） */

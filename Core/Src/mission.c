@@ -883,10 +883,18 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             uint8_t turn_done;
 
             Track_ClearCrossFlag();
+            if (elapsed >= MISSION_T1_ALIGN0_TIMEOUT_MS)
+            {
+                Motion_StopAll();
+                MPU6050_ResetYaw(0.0f);
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
+                break;
+            }
             turn_done = Motion_TurnToHeadingCore(0.0f, MISSION_TURN_MAX_PWM, now);
             if (turn_done != 0U ||
-                (abs_yaw <= 5.0f && Mission_Fabs(Motion_GetGyroZ()) <= 15.0f) ||
-                elapsed >= 1800U)
+                (abs_yaw <= 5.0f && Mission_Fabs(Motion_GetGyroZ()) <= 15.0f))
             {
                 Motion_StopAll();
                 Track_ResetState();
