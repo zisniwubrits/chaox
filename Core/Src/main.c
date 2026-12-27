@@ -29,11 +29,15 @@
 #include "PID.h"
 #include "track.h"
 #include "mission.h"
+#include <stdio.h>
 
 /* 双轮编码器串口冒烟测试开关：1u = 仅经 USART3 实时打印编码器数据且电机全程禁转；0u = 正常模式 */
 #define CHAOX_ENC_SMOKE_TEST    0u
 /* 无机械臂组赛题任务总开关：1u = 启用完整赛题任务状态机；0u = 回退到原有基础五路循迹状态机 */
 #define CHAOX_MISSION_ENABLE    1u
+/* SW1（PE1，低电平有效）按键循环启停主程序开关（仅 CHAOX_MISSION_ENABLE == 1u 生效）：
+   1u = 上电保持待机，按 SW1 启动/停止循环；0u = 上电直接启动主程序 */
+#define CHAOX_SW1_TOGGLE_START  1u
 /* 五路循迹传感器串口冒烟测试开关：1u = 仅经 USART3 实时打印五路状态且电机全程禁转；0u = 正常模式 */
 #define CHAOX_TRACK_SMOKE_TEST  0u
 /* 陀螺仪（MPU6050 / I2C4）冒烟测试开关：1u = 上电仅执行 IMU 冒烟测试；0u = 正常执行赛题任务状态机 */
@@ -188,6 +192,19 @@ static uint32_t LostForwardTick = 0;   /* 开始容忍计时的时刻 */
 static uint8_t LostForwardActive = 0;  /* 1 = 正在容忍计时，用标志而不是 0 时间戳当哨兵 */
 static uint32_t LastTrackTick = 0;     /* 上次执行 Track_Read() 的 ms 节拍，保证固定 1 ms 采样 */
 #endif
+#if (!CHAOX_ENC_SMOKE_TEST && !CHAOX_TRACK_SMOKE_TEST && !CHAOX_IMU_SMOKE_TEST && CHAOX_MISSION_ENABLE && CHAOX_SW1_TOGGLE_START)
+#define SW1_PORT                GPIOE
+#define SW1_PIN                 GPIO_PIN_1
+#define SW1_DEBOUNCE_MS         30u
+#define SW1_IDLE_LED_PERIOD_MS  500u
+
+static uint8_t  s_mission_running   = 0u;
+static uint8_t  s_sw1_raw           = 1u;
+static uint8_t  s_sw1_stable        = 1u;
+static uint32_t s_sw1_debounce_tick = 0u;
+static uint32_t s_sw1_led_tick      = 0u;
+static uint8_t  s_sw1_led_on        = 0u;
+#endif
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -316,6 +333,75 @@ static const struct
 #define CHAOX_LEFT_TEST_STEPS  (sizeof(kLeftTest) / sizeof(kLeftTest[0]))
 #endif
 
+#if (!CHAOX_ENC_SMOKE_TEST && !CHAOX_TRACK_SMOKE_TEST && !CHAOX_IMU_SMOKE_TEST && CHAOX_MISSION_ENABLE && CHAOX_SW1_TOGGLE_START)
+static void Sw1_Log(const char *msg)
+{
+    uint32_t wait_start = HAL_GetTick();
+    uint16_t len = 0u;
+
+    while (msg[len] != '\0')
+    {
+        len++;
+    }
+    if (len == 0u)
+    {
+        return;
+    }
+
+    while (huart3.gState != HAL_UART_STATE_READY &&
+           (uint32_t)(HAL_GetTick() - wait_start) < 20u)
+    {
+    }
+    if (huart3.gState == HAL_UART_STATE_READY)
+    {
+        (void)HAL_UART_Transmit(&huart3, (uint8_t *)msg, len, 50u);
+    }
+}
+
+static void Sw1_Init(void)
+{
+    char buf[32];
+    uint32_t now = HAL_GetTick();
+    uint8_t raw = (HAL_GPIO_ReadPin(SW1_PORT, SW1_PIN) == GPIO_PIN_SET) ? 1u : 0u;
+
+    Motor_Stop();
+    s_mission_running   = 0u;
+    s_sw1_raw           = raw;
+    s_sw1_stable        = raw;
+    s_sw1_debounce_tick = now;
+    s_sw1_led_tick      = now;
+    s_sw1_led_on        = 0u;
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+
+    (void)snprintf(buf, sizeof(buf), "[SW1] IDLE (PE1=%u)\r\n", (unsigned int)raw);
+    Sw1_Log(buf);
+}
+
+static uint8_t Sw1_PollFallingEdge(uint32_t now)
+{
+    uint8_t raw = (HAL_GPIO_ReadPin(SW1_PORT, SW1_PIN) == GPIO_PIN_SET) ? 1u : 0u;
+
+    if (raw != s_sw1_raw)
+    {
+        s_sw1_raw = raw;
+        s_sw1_debounce_tick = now;
+        return 0u;
+    }
+
+    if (raw != s_sw1_stable && (uint32_t)(now - s_sw1_debounce_tick) >= SW1_DEBOUNCE_MS)
+    {
+        uint8_t prev_stable = s_sw1_stable;
+        s_sw1_stable = raw;
+        if (prev_stable == 1u && s_sw1_stable == 0u)
+        {
+            return 1u;
+        }
+    }
+
+    return 0u;
+}
+#endif
+
 /* USER CODE END 0 */
 
 /**
@@ -373,7 +459,11 @@ int main(void)
 #elif CHAOX_IMU_SMOKE_TEST
   Mission_ImuSmokeTest_Init(CHAOX_IMU_SMOKE_MOTOR);
 #elif CHAOX_MISSION_ENABLE
+#if CHAOX_SW1_TOGGLE_START
+  Sw1_Init();
+#else
   Mission_Init();
+#endif
 #else
 /* ---- 上电极性诊断：6 段。顺序 1=左前100% 2=左前60% 3=左后60% 4=右前100% 5=右前60% 6=右后60% ---- */
 #if CHAOX_SMOKE_TEST
@@ -505,7 +595,47 @@ ModeTick = HAL_GetTick();
 #elif CHAOX_IMU_SMOKE_TEST
 		Mission_ImuSmokeTest_Step();
 #elif CHAOX_MISSION_ENABLE
+#if CHAOX_SW1_TOGGLE_START
+		{
+			uint32_t now = HAL_GetTick();
+			if (Sw1_PollFallingEdge(now) != 0u)
+			{
+				if (s_mission_running == 0u)
+				{
+					s_mission_running = 1u;
+					Sw1_Log("[SW1] START\r\n");
+					Mission_Init();
+				}
+				else
+				{
+					s_mission_running = 0u;
+					Motor_Stop();
+					s_sw1_led_tick = now;
+					s_sw1_led_on = 0u;
+					HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+					Sw1_Log("[SW1] STOP\r\n");
+				}
+			}
+
+			if (s_mission_running != 0u)
+			{
+				Mission_Step();
+			}
+			else
+			{
+				Motor_Stop();
+				if ((uint32_t)(now - s_sw1_led_tick) >= SW1_IDLE_LED_PERIOD_MS)
+				{
+					s_sw1_led_tick = now;
+					s_sw1_led_on = (s_sw1_led_on == 0u) ? 1u : 0u;
+					HAL_GPIO_WritePin(LED_PORT, LED_PIN,
+									  (s_sw1_led_on != 0u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+				}
+			}
+		}
+#else
 		Mission_Step();
+#endif
 #else
 #if CHAOX_ULTRASONIC_ENABLE
 		HC_SR04_NonBlocking();
