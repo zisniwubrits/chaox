@@ -170,7 +170,7 @@ extern "C" {
 #define MISSION_PIVOT_ALIGN_MS             280U    /* 路口停车后轴心对齐前移时间（ms，与实测靠后圆心对齐一致） */
 #define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
 #define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */
-#define MISSION_MAP_T2_BRANCH_CM           22.0f   /* 十字路口转 90° 后到五边形接入顶点的地图支线里程（含刹车滑行约 23.5~24 cm） */
+#define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm），到达后即转入五边形 */
 #define MISSION_MAP_PENT_EDGE_CM           38.5f   /* 正五边形单边地图里程（含刹车滑行约 40.0 cm，严格按里程到顶点转弯） */
 #define MISSION_PENT_EDGE_COUNT            5U      /* 正五边形边数 */
 #define MISSION_PENT_WHITE_CONFIRM_MS      25U     /* 正五边形 72° 拐角冲出直线边后连续全白确认时长（ms） */
