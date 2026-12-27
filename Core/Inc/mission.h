@@ -43,6 +43,7 @@ typedef enum
     MISSION_T3_TO_MARK3,          /* 十字路口实线循迹至 3 号短横线 */
     MISSION_T3_RECOG_D3,          /* 3 号短横线停车识别 d3 */
     MISSION_T3_TO_RING_ENTRY,     /* 3 号短横线实线循迹至圆环入口 */
+    MISSION_T3_RING_ENTRY_ALIGN,  /* 圆环入口先停稳再微前移对齐旋转轴心 */
     MISSION_T3_RING_ENTRY_TURN,   /* 原地转向对准入环切线方向 */
     MISSION_T3_RING_ARC,          /* 沿最短圆弧行驶至目标点 d3 */
     MISSION_T4_TURN_DIAG,         /* 到达 d3 后转向对准过 O 虚线斜线 */
