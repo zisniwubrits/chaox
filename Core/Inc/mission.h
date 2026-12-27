@@ -31,10 +31,10 @@ typedef enum
     MISSION_T2_TO_CROSS,          /* 2 号短横线实线循迹至主路十字路口 */
     MISSION_T2_CROSS_ALIGN,       /* 十字路口直行前移对齐旋转轴心 */
     MISSION_T2_TURN_BRANCH,       /* 原地转向 +90°(d2=4) 或 -90°(d2=5) */
-    MISSION_T2_BRANCH_OUT,        /* 沿 25 cm 竖直支线行驶至正五边形接入顶点 */
-    MISSION_T2_PENT_TURN,         /* 原地转向对准当前正五边形边航向 */
-    MISSION_T2_PENT_EDGE,         /* 沿当前正五边形 40 cm 边行驶（共 5 边） */
-    MISSION_T2_TURN_BACK_BRANCH,  /* 5 边完成后转向 -90°(d2=4) 或 +90°(d2=5) */
+    MISSION_T2_BRANCH_OUT,        /* 沿竖直支线前移至正五边形接入顶点 */
+    MISSION_T2_PENT_TURN,         /* 仅入圈时原地对准首边 +36°(d2=4) 或 -36°(d2=5) */
+    MISSION_T2_PENT_LOOP,         /* 连续灰度循迹，按有符号累计转角判圈 */
+    MISSION_T2_TURN_BACK_BRANCH,  /* 绕圈完成后转向 -90°(d2=4) 或 +90°(d2=5) */
     MISSION_T2_BRANCH_BACK,       /* 沿 25 cm 竖直支线返回主路十字路口 */
     MISSION_T2_BACK_ALIGN,        /* 返回十字路口直行前移对齐旋转轴心 */
     MISSION_T2_TURN_MAIN,         /* 原地转回 0° 恢复主路循迹 */
@@ -61,7 +61,8 @@ typedef enum
     MISSION_T5_TO_START,          /* 沿 60 cm 起点段直行回 1 号起点 */
 
     MISSION_FINISH,               /* 永久停稳 + PA12 LED 规律闪烁提示 */
-    MISSION_T1_LINE_FAULT          /* 接线或 R30 跟线失败，停机锁存 */
+    MISSION_T1_LINE_FAULT,         /* 接线或 R30 跟线失败，停机锁存 */
+    MISSION_T2_PENT_FAULT          /* 五边形航向、找线或整圈保护触发，停机锁存 */
 } Mission_State_t;
 
 /* 初始化视觉串口、MPU6050 零偏校准与任务状态机（在 while(1) 前调用一次） */

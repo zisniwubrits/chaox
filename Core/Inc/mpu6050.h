@@ -30,7 +30,11 @@ extern "C" {
 #endif
 
 #ifndef MPU6050_I2C_TIMEOUT_MS
-#define MPU6050_I2C_TIMEOUT_MS          10U          /* 单次 I2C 传输超时（ms） */
+#define MPU6050_I2C_TIMEOUT_MS          3U           /* 单次 I2C 传输超时（ms，100 kHz 下读 14B 约 1.5 ms，留余量并快速失败返回） */
+#endif
+
+#ifndef MPU6050_RECOVER_COOLDOWN_MS
+#define MPU6050_RECOVER_COOLDOWN_MS     100U         /* 运行期 I2C 总线自恢复最小冷却间隔（ms），防止连续虚接拖死主循环 */
 #endif
 
 #ifndef MPU6050_GZ_DEADBAND_DPS

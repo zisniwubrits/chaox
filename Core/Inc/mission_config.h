@@ -29,7 +29,6 @@ extern "C" {
 #define MISSION_GAP_PIVOT_ALIGN_CM         9.5f    /* 断线端对齐靠后圆心前移距离（cm） */
 #define MISSION_GAP_REJOIN_ADVANCE_CM      3.5f    /* 空白区见 2/3 号线后微前移对齐距离（cm） */
 #define MISSION_PIVOT_ALIGN_CM             9.5f    /* 十字路口对齐靠后圆心前移距离（cm） */
-#define MISSION_PENT_CORNER_ALIGN_CM       6.0f    /* 正五边形 72° 拐角对齐圆心前移距离（cm） */
 
 #define MISSION_BASE_SPEED                 405     /* 兼容保留：巡航/对正基准 PWM */
 #define MISSION_SLOW_SPEED                 405     /* 兼容保留：空白区/精细段直行 PWM */
@@ -62,7 +61,6 @@ extern "C" {
 /* 循迹陀螺仪角速度阻尼与 2 号线回正提前交接参数 */
 #define MISSION_TRACK_GYRO_KD              0.55f   /* 循迹时叠加陀螺仪 Z 轴角速度阻尼，抑制左右摇摆 */
 #define MISSION_ALIGN0_EARLY_YAW_DEG       8.0f    /* 回正 0° 时航向进入 ±8° 内才启用见线提前交接 */
-#define MISSION_PENT_EARLY_YAW_DEG         12.0f   /* 正五边形 72° 拐角专用收窄提前见线窗（deg） */
 #define MISSION_ALIGN0_CENTER_HITS         3U      /* 中路 S2 连续压黑 3 ms 确认正对 2 号线 */
 #define MISSION_SOFT_TAKEOVER_MS           160U    /* 转向切回直道后前 160 ms 软接管限速 */
 
@@ -89,6 +87,7 @@ extern "C" {
 #define MISSION_STOP_AFTER_TASK1           0U      /* 1U = 专测任务一（进入 2/3 号水平段循迹 35 cm 后停车闪灯）；0U = 连续执行任务二～五 */
 #define MISSION_STOP_AFTER_TASK2           0U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
 #define MISSION_START_AT_TASK2             0U      /* 0U = 从任务一连续跑；1U = 直接放 2 号短横线前单测任务二 */
+#define MISSION_START_AT_T2_CROSS          0U      /* 1U = 直接放五边形十字路口前主线上起步，识别十字后左转跑五边形测试 */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
@@ -136,7 +135,7 @@ extern "C" {
 #define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        86.5f   /* 末段降速后滑行变短，贴近 90° 再刹停回正，避免落偏左 */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        89.0f   /* 末段降速后滑行变短，贴近 90° 再刹停回正，避免落偏左 */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
@@ -147,7 +146,7 @@ extern "C" {
 #endif
 #define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
 
-/* 仅任务二并线至十字对齐的主直道，支线与五边形仍用轻微灰度修正。 */
+/* 仅用于任务二并线至十字对齐的主直道。 */
 #define MISSION_T2_MAIN_TRACK_KP           0.9f
 #define MISSION_T2_MAIN_TRACK_MAX_CMS      4.0f
 #define MISSION_T2_MAIN_YAW_BAND_DEG       3.0f    /* 窄线可见时，带内由灰度回中和角速度阻尼控制 */
@@ -164,18 +163,43 @@ extern "C" {
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 2.5f   /* 汇入主路 0° 后到 2 号短横线最小门控距离（约 90 ms，仅清出交界口） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 60.0f  /* 汇入主路 0° 后找 2 号短横线最大保护距离 */
 
-/* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
-#define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
+/* 任务 2：2 号短横线 -> 十字路口 -> 支线 -> 正五边形 -> 回主路 */
+#define MISSION_DIST_MARK2_TO_CROSS_CM     52.9f   /* 2 号短横线到主路十字路口实测距离（track-map.svg） */
 #define MISSION_T2_CROSS_PAUSE_MS          350U    /* 五边形十字路口检测到后先刹停停稳时长（ms） */
 #define MISSION_T2_CROSS_ALIGN_CM          4.0f    /* 五边形十字路口停稳后再前移距离（cm），随后原地拐入支线 */
 #define MISSION_PIVOT_ALIGN_MS             280U    /* 路口停车后轴心对齐前移时间（ms，与实测靠后圆心对齐一致） */
-#define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
-#define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */
-#define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm），到达后即转入五边形 */
-#define MISSION_MAP_PENT_EDGE_CM           38.5f   /* 正五边形单边地图里程（含刹车滑行约 40.0 cm，严格按里程到顶点转弯） */
-#define MISSION_PENT_EDGE_COUNT            5U      /* 正五边形边数 */
-#define MISSION_PENT_WHITE_CONFIRM_MS      25U     /* 正五边形 72° 拐角冲出直线边后连续全白确认时长（ms） */
-#define MISSION_PENT_CORNER_ALIGN_MS       180U    /* 正五边形拐角检测到后短前移对齐靠后圆心时长（ms） */
+#define MISSION_DIST_BRANCH_CM             18.0f   /* 十字路口到五边形接入顶点的竖直支线实测长度（track-map.svg 基准） */
+#define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm，沿用 59c7dba 实车验证值） */
+#define MISSION_MAP_T2_BRANCH_BACK_CM      10.0f   /* 出五边形转回支线后返程的最大里程保护（cm，优先由主路十字在 ≥1.0 cm 后触发） */
+#define MISSION_T2_BRANCH_BACK_MIN_CM      1.0f    /* 返程支线开启主路十字检测的最小里程门控（cm，实测主路十字在 2.3~3.4 cm） */
+#define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  25.0f   /* 支线回主路转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */
+
+/* 五边形全圈连续循迹（沿用 59c7dba 实车验证参数，仅优化末边出圈与出支线）。 */
+#define MISSION_PENT_ENTRY_YAW_DEG         36.0f   /* 接入顶点切入第一条边的航向角幅值（deg，沿用 59c7dba 实车验证值） */
+#define MISSION_PENT_ENTRY_LINE_WIN_DEG    28.0f   /* 进五边形第一条边转弯距目标角 ±28° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_PENT_ENTRY_LINE_MIN_MS     150U    /* 进五边形第一条边转弯见线提前停转的最小驻留时长（ms） */
+#define MISSION_PENT_SPEED_CMS             12.0f   /* 循迹与丢线短前移基速（cm/s） */
+#define MISSION_PENT_WHITE_CONFIRM_MS      45U     /* 滤波后持续全白的确认时长（ms） */
+#define MISSION_PENT_CORNER_ALIGN_CM       5.5f    /* 前 4 个拐角全白确认后前移对齐中轴的距离（cm） */
+#define MISSION_PENT_EXIT_ALIGN_CM         2.0f    /* 第 5 条边回接入顶点后前移对齐距离（cm，短于普通拐角避免冲到支线左侧） */
+#define MISSION_PENT_RECOVER_CMS           9.0f    /* 按绕行方向原地找线的单轮速度幅值（cm/s） */
+#define MISSION_PENT_RECOVER_MAX_DEG       150.0f  /* 单次丢线允许转过的最大角度（deg），降低误触发 T2_PENT_FAULT 停机 */
+#define MISSION_PENT_RECOVER_TIMEOUT_MS    3000U   /* 连续无黑线的最长时间（ms，含确认、前移和自转） */
+#define MISSION_PENT_EXIT_MIN_TURN_DEG     250.0f  /* 第 5 条边走完出圈所需的最小累计转角（deg，过滤前 4 条边） */
+#define MISSION_PENT_EXIT_YAW_TOL_DEG      32.0f   /* 第 5 条边走完时与末边对应角（∓36°）的允许航向偏差（deg） */
+#define MISSION_PENT_EXIT_CORNER_COUNT     4U      /* 走完 4 个拐角（进入第 5 条边）即允许按拐角+里程出圈 */
+#define MISSION_PENT_EXIT_CORNER_MIN_CM    72.0f   /* 拐角计数出圈判据的最小累计里程（cm） */
+#define MISSION_PENT_EXIT_EDGE_MIN_CM      8.0f    /* 第 5 条边最短循迹里程门控（cm，最近一次拐角见线后至少走满此里程才允许出圈） */
+#define MISSION_PENT_CORNER_MIN_TURN_DEG   30.0f   /* 单次 RECOVER 旋转满此角度后重新见线才计为完成 1 个拐角（deg） */
+#define MISSION_PENT_EXIT_REL_TURN_DEG     54.0f   /* 五边形末边回接入顶点后转向返程支线的相对转角（deg） */
+#define MISSION_T2_TURN_BACK_LINE_WIN_DEG  25.0f   /* 末边回支线转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_BACK_LINE_MIN_MS   150U    /* 末边回支线转弯见线提前停转的最小驻留时长（ms） */
+#define MISSION_PENT_LOOP_DONE_DEG         345.0f  /* 兜底判圈：沿绕行方向的净累计转角达到此值强制退出（deg） */
+#define MISSION_PENT_LOOP_MIN_CM           45.0f   /* 判圈最小行驶里程（cm，沿用 59c7dba 实车验证值） */
+#define MISSION_PENT_LOOP_MAX_CM           280.0f  /* 整圈行驶里程上限（cm），超限停机 */
+#define MISSION_PENT_LOOP_TIMEOUT_MS       40000U  /* 整圈时限（ms），超时停机 */
+#define MISSION_PENT_IMU_STALE_MS          600U    /* 五边形阶段 IMU 离线判故障门槛（ms），避免 I2C4 杜邦线短时抖动几十毫秒就误锁死 T2_PENT_FAULT */
 
 /* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R50 圆环弧 -> 100 cm 虚线斜线穿 O */
 #define MISSION_DIST_CROSS_TO_MARK3_CM     70.0f   /* 主路十字路口到 3 号短横线距离 */

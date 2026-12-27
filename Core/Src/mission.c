@@ -20,14 +20,6 @@
 
 /* ======================== 预存场地拓扑表 ======================== */
 
-/* 正五边形 5 条边航向表（度） */
-static const float kPentYawCCW[MISSION_PENT_EDGE_COUNT] = {
-    36.0f, 108.0f, 180.0f, -108.0f, -36.0f
-};
-static const float kPentYawCW[MISSION_PENT_EDGE_COUNT] = {
-    -36.0f, -108.0f, -180.0f, 108.0f, 36.0f
-};
-
 /* 任务 3 & 4：圆环选点与虚线斜线表（按 d3 = 6, 7, 8, 9 索引 0..3） */
 typedef struct
 {
@@ -90,13 +82,10 @@ static uint32_t        s_recog_retry_tick = 0U;
 
 /* 任务流程辅助变量 */
 static float           s_target_yaw          = 0.0f;
+static float           s_t2_branch_back_yaw  = 0.0f;
 static float           s_arc_start_yaw       = 0.0f;
 static float           s_state_start_dist_cm = 0.0f;
-static float           s_pent_corner_dist_cm = 0.0f;
 static float           s_ret_sub_dist_cm     = 0.0f;
-static uint8_t         s_pent_edge           = 0U;
-static uint8_t         s_pent_align_active   = 0U;
-static uint32_t        s_pent_corner_tick    = 0U;
 static uint8_t         s_ret_subphase        = 0U;
 static uint32_t        s_ret_sub_tick        = 0U;
 static uint8_t         s_line_hit_cnt        = 0U;
@@ -149,6 +138,11 @@ static Mission_Fix1_t Mission_SplitFloat1(float val)
 static float Mission_Fabs(float x)
 {
     return (x < 0.0f) ? -x : x;
+}
+
+static float Mission_Wrap180(float deg)
+{
+    return MPU6050_AngleDiff(deg, 0.0f);
 }
 
 static float Mission_ClampF(float val, float lo, float hi)
@@ -252,10 +246,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_state               = next_state;
     s_state_tick          = now;
     s_state_start_dist_cm = Encoder_GetDistanceCm();
-    s_pent_corner_dist_cm = s_state_start_dist_cm;
     s_ret_sub_dist_cm     = s_state_start_dist_cm;
-    s_pent_align_active   = 0U;
-    s_pent_corner_tick    = now;
     s_ret_subphase        = 0U;
     s_ret_sub_tick        = now;
     s_line_hit_cnt        = 0U;
@@ -516,7 +507,10 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
         MPU6050_ResetYaw(0.0f);
         Track_ResetState();
         PID_Reset();
-#if (MISSION_START_AT_TASK2 != 0U)
+#if (MISSION_START_AT_T2_CROSS != 0U)
+        s_d2 = MISSION_FALLBACK_D2;
+        Mission_EnterState(MISSION_T2_TO_CROSS, now);
+#elif (MISSION_START_AT_TASK2 != 0U)
         Mission_EnterState(MISSION_T2_TO_MARK2, now);
 #else
         Mission_EnterState(MISSION_T1_TO_MARK1, now);
@@ -751,6 +745,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             Track_ClearCrossFlag();
             if (Mission_StepRecog(1U, MISSION_FALLBACK_D1, &s_d1, now) != 0U)
             {
+                MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T1_TO_GAP_END, now);
@@ -1174,6 +1169,137 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
     }
 }
 
+/* 只在首边对准后初始化，过弯和找线都不重置本圈的航向与里程。 */
+typedef struct
+{
+    float    prev_yaw_deg;
+    float    cum_yaw_deg;
+    float    last_line_cum_deg;
+    uint32_t last_line_tick;
+    float    advance_start_cm;
+    float    last_corner_dist_cm;
+    uint8_t  spinning;
+    uint8_t  corners_done;
+} PentLoop_t;
+
+static PentLoop_t s_pent;
+
+static void Mission_PentFault(uint32_t now)
+{
+    Motion_StopAll();
+    Mission_EnterState(MISSION_T2_PENT_FAULT, now);
+}
+
+/* 每个灰度新帧运行一次，左右两侧同时压黑时直穿分叉，避免沿用横带上的旧误差。 */
+static void Mission_FollowPentagon(uint32_t now, uint32_t elapsed, float dist)
+{
+    const float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
+    const float speed = MISSION_PENT_SPEED_CMS;
+    float cur_yaw = Motion_GetYawWrapped();
+    uint8_t left = Track_IsSensorBlackFiltered(0U) || Track_IsSensorBlackFiltered(1U);
+    uint8_t right = Track_IsSensorBlackFiltered(3U) || Track_IsSensorBlackFiltered(4U);
+    uint8_t line_seen = !Lost_Flag && (left || Track_IsSensorBlackFiltered(2U) || right);
+
+    Track_ClearCrossFlag();
+    s_pent.cum_yaw_deg += MPU6050_AngleDiff(cur_yaw, s_pent.prev_yaw_deg);
+    s_pent.prev_yaw_deg = cur_yaw;
+    float loop_turn_deg = dir * s_pent.cum_yaw_deg;
+    float lost_turn_deg = Mission_Fabs(s_pent.cum_yaw_deg - s_pent.last_line_cum_deg);
+    uint32_t white_ms = now - s_pent.last_line_tick;
+
+    if (!Motion_IsImuOnline() || !MPU6050_IsOnline(MISSION_PENT_IMU_STALE_MS) ||
+        elapsed >= MISSION_PENT_LOOP_TIMEOUT_MS || dist >= MISSION_PENT_LOOP_MAX_CM ||
+        (!line_seen && (white_ms >= MISSION_PENT_RECOVER_TIMEOUT_MS ||
+                        lost_turn_deg >= MISSION_PENT_RECOVER_MAX_DEG)))
+    {
+        Mission_PentFault(now);
+        return;
+    }
+
+    /* 末边回到接入点时只转过约 288°，最后一次定向找线也计入本圈。 */
+    if (loop_turn_deg >= MISSION_PENT_LOOP_DONE_DEG && dist >= MISSION_PENT_LOOP_MIN_CM)
+    {
+        Motion_StopAll();
+        s_target_yaw = Mission_Wrap180(cur_yaw - MISSION_PENT_EXIT_REL_TURN_DEG * dir);
+        Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
+        return;
+    }
+
+    if (line_seen)
+    {
+        if (s_pent.spinning)
+        {
+            if (lost_turn_deg >= MISSION_PENT_CORNER_MIN_TURN_DEG &&
+                s_pent.corners_done < 0xFFU)
+            {
+                s_pent.corners_done++;
+                s_pent.last_corner_dist_cm = dist;
+            }
+            Motion_ResetSpeedPid();
+            s_pent.spinning = 0U;
+        }
+        s_pent.last_line_tick = now;
+        s_pent.last_line_cum_deg = s_pent.cum_yaw_deg;
+        s_pent.advance_start_cm = dist;
+        if (!(left && right))
+        {
+            Motion_FollowSolidSpeed(1U, speed);
+            if (Track_Error != 0)
+            {
+                Motion_SetMode(MOTION_MODE_CURVE);
+            }
+            return;
+        }
+    }
+    else if (white_ms < MISSION_PENT_WHITE_CONFIRM_MS)
+    {
+        s_pent.advance_start_cm = dist;
+    }
+    else
+    {
+        /* 走完末边并短前移对齐后，满足“拐角计数+里程”或“陀螺仪累计转角+末边航向”任一判据，
+         * 且距最近一次拐角见线已走满末边最短里程，才退出五边形，
+         * 按相对转角转向返程支线，避免陀螺仪漂移导致漏出圈或沿末边冲过顶点。 */
+        float exit_edge_yaw = -MISSION_PENT_ENTRY_YAW_DEG * dir;
+        uint8_t at_exit_edge =
+            ((dist - s_pent.last_corner_dist_cm) >= MISSION_PENT_EXIT_EDGE_MIN_CM &&
+             ((s_pent.corners_done >= MISSION_PENT_EXIT_CORNER_COUNT &&
+               dist >= MISSION_PENT_EXIT_CORNER_MIN_CM) ||
+              (dist >= MISSION_PENT_LOOP_MIN_CM &&
+               loop_turn_deg >= MISSION_PENT_EXIT_MIN_TURN_DEG &&
+               Mission_Fabs(MPU6050_AngleDiff(exit_edge_yaw, cur_yaw)) <= MISSION_PENT_EXIT_YAW_TOL_DEG)))
+            ? 1U : 0U;
+        if (!s_pent.spinning &&
+            at_exit_edge != 0U &&
+            (dist - s_pent.advance_start_cm) >= MISSION_PENT_EXIT_ALIGN_CM)
+        {
+            Motion_StopAll();
+            s_target_yaw = Mission_Wrap180(cur_yaw - MISSION_PENT_EXIT_REL_TURN_DEG * dir);
+            Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
+            return;
+        }
+
+        if (s_pent.spinning || dist - s_pent.advance_start_cm >= MISSION_PENT_CORNER_ALIGN_CM)
+        {
+            /* 方向只取决于 d2。开始自转后锁存，避免编码器轻微回摆再次触发前移。 */
+            if (!s_pent.spinning)
+            {
+                Motion_ResetSpeedPid();
+                s_pent.spinning = 1U;
+            }
+            float v = dir * MISSION_PENT_RECOVER_CMS;
+            Motion_SetTargetSpeed(-v, v);
+            Motion_SetMode(MOTION_MODE_RECOVER);
+            return;
+        }
+    }
+
+    /* 全白确认和前移期间不使用上次的偏差或 LastDirection。 */
+    Motion_ResetCurveLost();
+    Motion_SetTargetSpeed(speed, speed);
+    Motion_SetMode(MOTION_MODE_STRAIGHT);
+}
+
 /* 阶段 2：2 号识别 + 正五边形绕圈 + 回主路 */
 static void Mission_RunTask2_Pentagon(uint32_t now,
                                       uint32_t elapsed,
@@ -1181,8 +1307,6 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                                       uint8_t track_tick,
                                       uint8_t track_updated)
 {
-    (void)track_updated;
-
     switch (s_state)
     {
         case MISSION_T2_TO_MARK2:
@@ -1234,7 +1358,11 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
             Mission_UpdateCrossRearm(track_tick);
 
+#if (MISSION_START_AT_T2_CROSS != 0U)
+            if (dist < 5.0f || s_cross_rearmed == 0U)
+#else
             if (dist < 10.0f || s_cross_rearmed == 0U)
+#endif
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1299,65 +1427,24 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
         case MISSION_T2_BRANCH_OUT:
         {
-            uint8_t vertex_hit = 0U;
-
-            if (s_pent_align_active != 0U)
-            {
-                float align_dist = Encoder_GetDistanceCm() - s_pent_corner_dist_cm;
-
-                Track_ClearCrossFlag();
-                Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
-
-                if (align_dist >= MISSION_PENT_CORNER_ALIGN_CM ||
-                    dist >= (MISSION_MAP_T2_BRANCH_CM + 2.0f) ||
-                    (uint32_t)(now - s_pent_corner_tick) >= 1200U)
-                {
-                    Motion_StopAll();
-                    s_pent_align_active = 0U;
-                    s_pent_edge = 0U;
-                    Mission_EnterState(MISSION_T2_PENT_TURN, now);
-                }
-                break;
-            }
-
-            if (dist < 15.0f)
-            {
-                Track_ClearCrossFlag();
-                s_bar_hit_cnt = 0U;
-            }
-            else
-            {
-                vertex_hit = Mission_CheckCrossBar(track_tick);
-            }
-
-            if (vertex_hit != 0U)
-            {
-                Track_ClearCrossFlag();
-                s_pent_align_active   = 1U;
-                s_pent_corner_tick    = now;
-                s_pent_corner_dist_cm = Encoder_GetDistanceCm();
-                Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
-                break;
-            }
-
+            Track_ClearCrossFlag();
             if (dist >= MISSION_MAP_T2_BRANCH_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 10.0f) * 2U))
             {
                 Motion_StopAll();
-                Track_ClearCrossFlag();
-                s_pent_edge = 0U;
+                s_target_yaw = (s_d2 == 4U) ? MISSION_PENT_ENTRY_YAW_DEG : -MISSION_PENT_ENTRY_YAW_DEG;
                 Mission_EnterState(MISSION_T2_PENT_TURN, now);
                 break;
             }
 
-            Mission_DriveMapHeading(s_target_yaw, MISSION_SPEED_STRAIGHT_CMS, 1U);
+            Motion_FollowSolidWithFallbackSpeed(s_target_yaw, track_updated, MISSION_SPEED_ARC_CMS);
             break;
         }
 
         case MISSION_T2_PENT_TURN:
+        case MISSION_T2_TURN_BACK_BRANCH:
         {
-            const float *pent_table = (s_d2 == 4U) ? kPentYawCCW : kPentYawCW;
-            float edge_yaw = pent_table[s_pent_edge];
+            uint8_t line_stop = 0U;
 
             Track_ClearCrossFlag();
             if (elapsed < MISSION_T1_GAP_BRAKE_MS)
@@ -1365,58 +1452,55 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 Motion_StopAll();
                 break;
             }
-            if (Motion_TurnToHeading(edge_yaw, now) != 0U)
+            /* 通用转向原语超时也会返回完成，入圈和回支线必须先排除超时。 */
+            if (elapsed - MISSION_T1_GAP_BRAKE_MS >= MISSION_TURN_TIMEOUT_MS ||
+                !Motion_IsImuOnline() || !MPU6050_IsOnline(MISSION_PENT_IMU_STALE_MS))
             {
-                Track_ResetState();
-                PID_Reset();
-                Mission_EnterState(MISSION_T2_PENT_EDGE, now);
+                Mission_PentFault(now);
+                break;
             }
-            break;
-        }
-
-        case MISSION_T2_PENT_EDGE:
-        {
-            const float *pent_table = (s_d2 == 4U) ? kPentYawCCW : kPentYawCW;
-            float edge_yaw = pent_table[s_pent_edge];
-            float spd      = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                             ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
-
-            Track_ClearCrossFlag();
-
-            if (dist >= MISSION_MAP_PENT_EDGE_CM ||
-                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_PENT_EDGE_CM + 12.0f) * 2U))
+            if (s_state == MISSION_T2_PENT_TURN &&
+                elapsed >= MISSION_PENT_ENTRY_LINE_MIN_MS &&
+                Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_PENT_ENTRY_LINE_WIN_DEG &&
+                Track_IsSensorBlackFiltered(2U) != 0U)
+            {
+                line_stop = 1U;
+            }
+            else if (s_state == MISSION_T2_TURN_BACK_BRANCH &&
+                     elapsed >= MISSION_T2_TURN_BACK_LINE_MIN_MS &&
+                     Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_T2_TURN_BACK_LINE_WIN_DEG &&
+                     Track_IsSensorBlackFiltered(2U) != 0U)
+            {
+                line_stop = 1U;
+            }
+            if (line_stop != 0U || Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
                 Motion_StopAll();
-                s_pent_edge++;
-                if (s_pent_edge < MISSION_PENT_EDGE_COUNT)
+                Track_ResetState();
+                PID_Reset();
+                if (s_state == MISSION_T2_PENT_TURN)
                 {
-                    Mission_EnterState(MISSION_T2_PENT_TURN, now);
+                    s_pent = (PentLoop_t){
+                        .prev_yaw_deg        = Motion_GetYawWrapped(),
+                        .last_line_tick      = now,
+                        .last_corner_dist_cm = 0.0f
+                    };
+                    Mission_EnterState(MISSION_T2_PENT_LOOP, now);
                 }
                 else
                 {
-                    s_target_yaw = (s_d2 == 4U) ? -90.0f : 90.0f;
-                    Mission_EnterState(MISSION_T2_TURN_BACK_BRANCH, now);
+                    s_t2_branch_back_yaw = Motion_GetYawWrapped();
+                    Mission_EnterState(MISSION_T2_BRANCH_BACK, now);
                 }
-                break;
             }
-
-            Mission_DriveMapHeading(edge_yaw, spd, 1U);
             break;
         }
 
-        case MISSION_T2_TURN_BACK_BRANCH:
+        case MISSION_T2_PENT_LOOP:
         {
-            Track_ClearCrossFlag();
-            if (elapsed < MISSION_T1_GAP_BRAKE_MS)
+            if (track_updated != 0U)
             {
-                Motion_StopAll();
-                break;
-            }
-            if (Motion_TurnToHeading(s_target_yaw, now) != 0U)
-            {
-                Track_ResetState();
-                PID_Reset();
-                Mission_EnterState(MISSION_T2_BRANCH_BACK, now);
+                Mission_FollowPentagon(now, elapsed, dist);
             }
             break;
         }
@@ -1427,7 +1511,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
             Mission_UpdateCrossRearm(track_tick);
 
-            if (dist < 14.0f || s_cross_rearmed == 0U)
+            if (dist < MISSION_T2_BRANCH_BACK_MIN_CM || s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1438,27 +1522,37 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             }
 
             if (cross_hit != 0U ||
-                dist >= 34.0f ||
+                dist >= MISSION_MAP_T2_BRANCH_BACK_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 12.0f) * 2U))
             {
                 Track_ClearCrossFlag();
+                Motion_StopAll();
                 Mission_EnterState(MISSION_T2_BACK_ALIGN, now);
                 break;
             }
 
-            Mission_DriveMapHeading(s_target_yaw, MISSION_SPEED_STRAIGHT_CMS, 1U);
+            Motion_FollowSolidWithFallbackSpeed(s_t2_branch_back_yaw, track_updated, MISSION_SPEED_ARC_CMS);
             break;
         }
 
         case MISSION_T2_BACK_ALIGN:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
-
-            if (dist >= MISSION_PIVOT_ALIGN_CM || elapsed >= 1500U)
+            if (elapsed < MISSION_T2_CROSS_PAUSE_MS)
             {
                 Motion_StopAll();
-                s_target_yaw = 0.0f;
+                s_state_start_dist_cm = Encoder_GetDistanceCm();
+                break;
+            }
+
+            Motion_DriveHeadingSpeed(s_t2_branch_back_yaw, MISSION_SPEED_ARC_SLOW_CMS);
+
+            if (dist >= MISSION_T2_CROSS_ALIGN_CM || elapsed >= 1500U)
+            {
+                float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
+
+                Motion_StopAll();
+                s_target_yaw = Mission_Wrap180(Motion_GetYawWrapped() + 90.0f * dir);
                 Mission_EnterState(MISSION_T2_TURN_MAIN, now);
             }
             break;
@@ -1466,14 +1560,20 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
         case MISSION_T2_TURN_MAIN:
         {
+            uint8_t line_stop;
+
             Track_ClearCrossFlag();
             if (elapsed < MISSION_T1_GAP_BRAKE_MS)
             {
                 Motion_StopAll();
                 break;
             }
-            if (Motion_TurnToHeading(0.0f, now) != 0U)
+            line_stop = (elapsed >= MISSION_T2_TURN_MAIN_LINE_MIN_MS &&
+                         Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_T2_TURN_MAIN_LINE_WIN_DEG &&
+                         Track_IsSensorBlackFiltered(2U) != 0U) ? 1U : 0U;
+            if (line_stop != 0U || Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
+                Motion_StopAll();
                 MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
                 PID_Reset();
@@ -2183,7 +2283,7 @@ void Mission_Step(void)
     {
         Mission_RunTask5_Return(now, elapsed, dist, track_tick, track_updated);
     }
-    else if (s_state == MISSION_T1_LINE_FAULT)
+    else if (s_state == MISSION_T1_LINE_FAULT || s_state == MISSION_T2_PENT_FAULT)
     {
         Motion_StopAll();
     }
@@ -2230,7 +2330,8 @@ const char *Mission_StateName(Mission_State_t state)
         case MISSION_T2_TURN_BRANCH:        return "T2_TURN_BRANCH";
         case MISSION_T2_BRANCH_OUT:         return "T2_BRANCH_OUT";
         case MISSION_T2_PENT_TURN:          return "T2_PENT_TURN";
-        case MISSION_T2_PENT_EDGE:          return "T2_PENT_EDGE";
+        case MISSION_T2_PENT_LOOP:          return "T2_PENT_LOOP";
+        case MISSION_T2_PENT_FAULT:         return "T2_PENT_FAULT";
         case MISSION_T2_TURN_BACK_BRANCH:   return "T2_TURN_BACK";
         case MISSION_T2_BRANCH_BACK:        return "T2_BRANCH_BACK";
         case MISSION_T2_BACK_ALIGN:         return "T2_BACK_ALIGN";

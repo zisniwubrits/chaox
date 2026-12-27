@@ -20,9 +20,11 @@ static MPU6050_Data_t  s_data             = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
 static MPU6050_Stats_t s_stats            = {0U, 0U, 0U, 0U, 0U, 0U};
 static float           s_gyro_z_bias_dps  = 0.0f;
 static float           s_prev_gz_dps      = 0.0f;
-static uint32_t        s_last_update_tick = 0U;
-static uint8_t         s_has_prev_sample  = 0U;
-static uint8_t         s_consec_err       = 0U;
+static uint32_t        s_last_update_tick  = 0U;
+static uint32_t        s_last_recover_tick = 0U;
+static uint8_t         s_has_prev_sample   = 0U;
+static uint8_t         s_has_recovered     = 0U;
+static uint8_t         s_consec_err        = 0U;
 
 /* 轻量空循环约 10 us（170 MHz 主频，用于总线恢复位操作） */
 static void MPU6050_DelayApprox10us(void)
@@ -114,7 +116,7 @@ static float MPU6050_WrapAngle180(float angle_deg)
     return angle_deg;
 }
 
-/* 写入 MPU6050 工作寄存器配置（不动航向与零偏状态） */
+/* 写入 MPU6050 工作寄存器配置（不动航向与零偏状态；任一寄存器写入失败即立刻返回，避免串行超时阻塞） */
 static HAL_StatusTypeDef MPU6050_ConfigRegisters(void)
 {
     HAL_StatusTypeDef status;
@@ -231,9 +233,16 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
         }
         if (s_consec_err >= MPU6050_CONSEC_ERR_RECOVER_TH)
         {
-            if (MPU6050_RecoverBus() == HAL_OK)
+            uint32_t recover_now = HAL_GetTick();
+            if (s_has_recovered == 0U ||
+                (uint32_t)(recover_now - s_last_recover_tick) >= MPU6050_RECOVER_COOLDOWN_MS)
             {
-                status = MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, raw, MPU6050_BURST_LEN);
+                s_last_recover_tick = recover_now;
+                s_has_recovered = 1U;
+                if (MPU6050_RecoverBus() == HAL_OK)
+                {
+                    status = MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, raw, MPU6050_BURST_LEN);
+                }
             }
         }
         if (status != HAL_OK)
@@ -364,11 +373,13 @@ HAL_StatusTypeDef MPU6050_Init(void)
     s_stats.who_am_i       = 0U;
     s_stats.calibrated     = 0U;
 
-    s_gyro_z_bias_dps  = 0.0f;
-    s_prev_gz_dps      = 0.0f;
-    s_last_update_tick = 0U;
-    s_has_prev_sample  = 0U;
-    s_consec_err       = 0U;
+    s_gyro_z_bias_dps   = 0.0f;
+    s_prev_gz_dps       = 0.0f;
+    s_last_update_tick  = 0U;
+    s_last_recover_tick = 0U;
+    s_has_prev_sample   = 0U;
+    s_has_recovered     = 0U;
+    s_consec_err        = 0U;
 
     /* 等待 IMU 电源与内部上电复位稳定 */
     HAL_Delay(MPU6050_INIT_POWERUP_DELAY_MS);
