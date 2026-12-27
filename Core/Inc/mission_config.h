@@ -165,6 +165,8 @@ extern "C" {
 
 /* 任务 2：2 号短横线 -> 十字路口 -> 25 cm 支线 -> 正五边形（边长 40 cm）-> 回主路 */
 #define MISSION_DIST_MARK2_TO_CROSS_CM     35.0f   /* 2 号短横线到主路十字路口距离 */
+#define MISSION_T2_CROSS_PAUSE_MS          350U    /* 五边形十字路口检测到后先刹停停稳时长（ms） */
+#define MISSION_T2_CROSS_ALIGN_CM          3.0f    /* 五边形十字路口停稳后再前移距离（cm），随后原地拐入支线 */
 #define MISSION_PIVOT_ALIGN_MS             280U    /* 路口停车后轴心对齐前移时间（ms，与实测靠后圆心对齐一致） */
 #define MISSION_DIST_BRANCH_CM             25.0f   /* 十字路口到五边形接入顶点的竖直支线长度 */
 #define MISSION_DIST_PENT_EDGE_CM          40.0f   /* 正五边形单边长度（共 5 条边） */

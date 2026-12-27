@@ -1239,6 +1239,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 elapsed >= (MISSION_CM_TO_MS(75.0f) * 2U))
             {
                 Track_ClearCrossFlag();
+                Motion_StopAll();
                 Mission_EnterState(MISSION_T2_CROSS_ALIGN, now);
                 break;
             }
@@ -1250,9 +1251,17 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
         case MISSION_T2_CROSS_ALIGN:
         {
             Track_ClearCrossFlag();
-            Mission_DriveMapHeading(0.0f, MISSION_SPEED_ALIGN_CMS, 1U);
 
-            if (dist >= MISSION_PIVOT_ALIGN_CM || elapsed >= 1500U)
+            if (elapsed < MISSION_T2_CROSS_PAUSE_MS)
+            {
+                Motion_StopAll();
+                s_state_start_dist_cm = Encoder_GetDistanceCm();
+                break;
+            }
+
+            Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_SLOW_CMS, 1U);
+
+            if (dist >= MISSION_T2_CROSS_ALIGN_CM || elapsed >= 1500U)
             {
                 Motion_StopAll();
                 s_target_yaw = (s_d2 == 4U) ? 90.0f : -90.0f;
