@@ -561,7 +561,7 @@ static void Mission_DriveMapHeading(float target_yaw, float speed_cms, uint8_t u
 }
 
 #if (MISSION_MAP_GUIDED_T1 != 0U)
-/* R30 有线时仅按滤波灰度纠偏，丢线时按已知弯向刹住内轮找线。 */
+/* R30 有线时叠加沿弯道方向的曲率前馈与滤波灰度纠偏，丢线时按已知弯向刹住内轮找线。 */
 static void Mission_TrackR30Arc(int8_t dir, float turn)
 {
     uint8_t slow = (turn >= MISSION_T1_ARC_SLOW_YAW_DEG);
@@ -573,9 +573,12 @@ static void Mission_TrackR30Arc(int8_t dir, float turn)
         return;
     }
 
-    float speed = slow ? MISSION_T1_ARC_SLOW_CMS : MISSION_T1_ARC_SPEED_CMS;
-    /* S0/S1 压黑时误差为正，左慢右快向左纠偏；S3/S4 压黑时向右纠偏。 */
-    float diff = Mission_ClampF(MISSION_T1_ARC_TRACK_KP * (float)Track_Error,
+    float speed   = slow ? MISSION_T1_ARC_SLOW_CMS : MISSION_T1_ARC_SPEED_CMS;
+    float ff_diff = slow ? MISSION_T1_ARC_SLOW_FF_DIFF_CMS : MISSION_T1_ARC_FF_DIFF_CMS;
+    /* S0/S1 压黑时误差为正，左慢右快向左纠偏；S3/S4 压黑时向右纠偏。
+     * 叠加沿弯道方向的前馈差速：d1==2(dir=-1 右弯)左快右慢，d1==3(dir=+1 左弯)左慢右快。 */
+    float diff = Mission_ClampF(((float)dir * ff_diff) +
+                                (MISSION_T1_ARC_TRACK_KP * (float)Track_Error),
                                 -speed, speed);
     Motion_SetTargetSpeed(speed - diff, speed + diff);
     Motion_SetMode(MOTION_MODE_CURVE);
@@ -701,9 +704,6 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                                        uint8_t track_tick,
                                        uint8_t track_updated)
 {
-#if (MISSION_MAP_GUIDED_T1 != 0U)
-    (void)track_updated;
-#endif
     switch (s_state)
     {
         case MISSION_T1_TO_MARK1:
@@ -945,7 +945,14 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 else
                 {
                     s_bar_hit_cnt = 0U;
-                    Mission_DriveMapHeading(0.0f, MISSION_SPEED_ARC_CMS, 1U);
+                    if (Track_BlackCount() != 0U && Lost_Flag == 0U)
+                    {
+                        Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, MISSION_SPEED_ARC_CMS);
+                    }
+                    else
+                    {
+                        Motion_DriveHeadingSpeed(0.0f, MISSION_SPEED_ARC_CMS);
+                    }
                     break;
                 }
             }
@@ -1105,71 +1112,86 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
         case MISSION_T1_MERGE_MAIN:
         {
-            static uint8_t settling;
-            static uint32_t settle_tick;
+            int8_t dir          = (s_d1 == 2U) ? -1 : 1;
+            float  approach_yaw = (float)dir * MISSION_T1_MERGE_APPROACH_DEG;
 
             Track_ClearCrossFlag();
 
             if (s_merge_phase == 0U)
             {
-                Motion_StopAll();
-                settling = 0U;
-                if (elapsed >= MISSION_MERGE_BRAKE_MS)
+                /* Phase 0：先刹停，再原地转向斜切角（d1==2 为 -25°，d1==3 为 +25°） */
+                if (elapsed < MISSION_MERGE_BRAKE_MS)
                 {
-                    s_merge_phase      = 1U;
-                    s_merge_phase_tick = now;
+                    Motion_StopAll();
+                    Motion_ResetTurn(now);
+                    break;
+                }
+
+                if (Motion_TurnToHeading(approach_yaw, now) != 0U)
+                {
+                    s_merge_seek_dist_cm = Encoder_GetDistanceCm();
+                    s_line_hit_cnt       = 0U;
+                    s_merge_phase        = 1U;
+                    s_merge_phase_tick   = now;
                 }
                 break;
             }
 
-            /* 自转限时从刹停结束算起，IMU 失联时停车等待恢复。 */
-            if ((uint32_t)(now - s_merge_phase_tick) < 2200U)
+            if (s_merge_phase == 1U)
             {
-                if (Motion_IsImuOnline() == 0U || MPU6050_IsOnline(60U) == 0U)
+                /* Phase 1：沿斜切角慢速找主线，中间三路 S1/S2/S3 见黑即行进间切入主线循迹 */
+                Motion_DriveHeadingSpeed(approach_yaw, MISSION_T1_MERGE_SEEK_CMS);
+
+                if (track_tick != 0U)
+                {
+                    uint8_t center_hit = (Track_IsSensorBlackFiltered(1U) != 0U ||
+                                          Track_IsSensorBlackFiltered(2U) != 0U ||
+                                          Track_IsSensorBlackFiltered(3U) != 0U) ? 1U : 0U;
+                    if (center_hit != 0U)
+                    {
+                        if (s_line_hit_cnt < 0xFFU)
+                        {
+                            s_line_hit_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_line_hit_cnt = 0U;
+                    }
+                }
+
+                if (s_line_hit_cnt >= MISSION_T1_MERGE_HIT_HITS)
+                {
+                    Track_ResetState();
+                    PID_Reset();
+                    Mission_EnterState(MISSION_T2_TO_MARK2, now);
+                    break;
+                }
+
+                if ((Encoder_GetDistanceCm() - s_merge_seek_dist_cm) >= MISSION_T1_MERGE_SEEK_MAX_CM ||
+                    (uint32_t)(now - s_merge_phase_tick) >= 2500U)
                 {
                     Motion_StopAll();
-                    settling = 0U;
-                    break;
+                    s_merge_phase      = 2U;
+                    s_merge_phase_tick = now;
+                    Motion_ResetTurn(now + MISSION_MERGE_BRAKE_MS);
                 }
-
-                float err = MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped());
-                float abs_err = Mission_Fabs(err);
-                if (abs_err > 4.0f)
-                {
-                    /* 等速反向，左转时左轮后退、右轮前进，右转时对调。 */
-                    float v = abs_err * 0.25f;
-                    if (v < 5.0f) v = 5.0f;
-                    if (v > 11.0f) v = 11.0f;
-                    if (err < 0.0f) v = -v;
-
-                    settling = 0U;
-                    Motion_SetTargetSpeed(-v, v);
-                    Motion_SetMode(MOTION_MODE_TURN);
-                    break;
-                }
-
-                Motion_StopAll();
-                Motion_SetMode(MOTION_MODE_TURN);
-                if (Mission_Fabs(Motion_GetGyroZ()) > MISSION_TURN_STOP_GZ_DPS)
-                {
-                    settling = 0U;
-                    break;
-                }
-                if (settling == 0U)
-                {
-                    settling = 1U;
-                    settle_tick = now;
-                }
-                if ((uint32_t)(now - settle_tick) < 60U)
-                {
-                    break;
-                }
+                break;
             }
 
-            Motion_StopAll();
-            Track_ResetState();
-            PID_Reset();
-            Mission_EnterState(MISSION_T2_TO_MARK2, now);
+            /* Phase 2（兜底）：斜切保护里程/超时仍未见主线，刹停后转回 0° 再进 T2_TO_MARK2 */
+            if ((uint32_t)(now - s_merge_phase_tick) < MISSION_MERGE_BRAKE_MS)
+            {
+                Motion_StopAll();
+                break;
+            }
+            if (Motion_TurnToHeading(0.0f, now) != 0U)
+            {
+                Motion_StopAll();
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T2_TO_MARK2, now);
+            }
             break;
         }
 
@@ -1325,7 +1347,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             float   spd       = (elapsed < MISSION_SOFT_TAKEOVER_MS)
                                 ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
-            if (dist < 3.0f ||
+            if (dist < MISSION_DIST_REJOIN_TO_MARK2_MIN_CM ||
                 yaw_err > MISSION_MARK2_YAW_GATE_DEG)
             {
                 Track_ClearCrossFlag();
@@ -1345,7 +1367,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 break;
             }
 
-            Mission_DriveMapHeading(0.0f, spd, 1U);
+            Motion_FollowSolidWithFallbackSpeed(0.0f, track_updated, spd);
             break;
         }
 

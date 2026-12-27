@@ -131,13 +131,15 @@ extern "C" {
 #if (MISSION_MAP_GUIDED_T1 != 0U)
 #define MISSION_T1_ALIGN0_TIMEOUT_MS       950U    /* T1_ALIGN_0（45° 回正）独立短超时防过转兜底（ms，正常 650~720 ms 完成） */
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
+#define MISSION_T1_ARC_FF_DIFF_CMS         2.4f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
 #define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
+#define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.0f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        87.2f   /* 末段降速后滑行变短，贴近 90° 再刹停回正，避免落偏左 */
-#define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        78.0f   /* 故意提早出弧，保证车身停在主线左侧，随后斜切撞主线 */
+#define MISSION_T1_ARC_T_MIN_YAW_DEG       70.0f   /* 开始检测主路 T 字口的最小转角（保留 3 路压黑提前出弧） */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
 #define MISSION_MAP_T1_HORIZ_MIN_CM        4.0f    /* 水平段最小直行距离（cm），达到后允许按灰度内偏提前入弧 */
@@ -158,10 +160,14 @@ extern "C" {
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          60.0f   /* R30 圆弧转角达到 ±60° 后开启主路多路压黑检测，防 2 号水平段误触发 */
 #define MISSION_ARC_FORCE_YAW_DEG          70.0f   /* R30 圆弧转角达到 ±70° 强制进入直角弯汇入主路 */
-#define MISSION_MERGE_BRAKE_MS             90U     /* 出弧后刹停 90 ms，再原地自转回正 */
+#define MISSION_MERGE_BRAKE_MS             90U     /* 出弧后刹停 90 ms，再原地转向斜切角 */
+#define MISSION_T1_MERGE_APPROACH_DEG      25.0f   /* 出弧后斜切指向主线的目标夹角幅值（d1=2 为 -25°，d1=3 为 +25°） */
+#define MISSION_T1_MERGE_SEEK_CMS          11.0f   /* 斜切找主线的慢速前进速度（cm/s） */
+#define MISSION_T1_MERGE_SEEK_MAX_CM       18.0f   /* 斜切找主线最大保护里程（cm） */
+#define MISSION_T1_MERGE_HIT_HITS          2U      /* 中间三路 S1/S2/S3 连续见黑确认撞上主线的帧数（ms） */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
-#define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 2.5f   /* 汇入主路 0° 后到 2 号短横线最小门控距离（约 90 ms，仅清出交界口） */
+#define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 3.5f   /* 斜切撞线汇入主路后到 2 号短横线最小门控距离（过滤斜压主线误判） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MAX_CM 60.0f  /* 汇入主路 0° 后找 2 号短横线最大保护距离 */
 
 /* 任务 2：2 号短横线 -> 十字路口 -> 支线 -> 正五边形 -> 回主路 */
