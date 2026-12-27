@@ -2117,11 +2117,15 @@ void Mission_Step(void)
     if ((uint32_t)(now - s_last_imu_tick) >= MISSION_IMU_PERIOD_MS)
     {
         s_last_imu_tick = now;
+        Encoder_Update();
         if (Motion_IsImuOnline() != 0U)
         {
-            (void)MPU6050_Update();
+            /* 两侧分别判静止，保留刹车滑行和等速反向自转时的真实转角。 */
+            uint8_t hold_yaw = (Motion_GetMode() == MOTION_MODE_STOP &&
+                                Mission_Fabs(Encoder_GetLeftSpeedCms()) <= MISSION_YAW_HOLD_STOP_CMS &&
+                                Mission_Fabs(Encoder_GetRightSpeedCms()) <= MISSION_YAW_HOLD_STOP_CMS);
+            (void)MPU6050_UpdateWithYawHold(hold_yaw);
         }
-        Encoder_Update();
         ctrl_10ms = 1U;
     }
 

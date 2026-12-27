@@ -218,7 +218,8 @@ HAL_StatusTypeDef MPU6050_RecoverBus(void)
 }
 
 /* 突发读取 14 字节传感器数据并按给定 dt_s（或自动 tick 差）更新航向角 */
-static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float explicit_dt_s)
+static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float explicit_dt_s,
+                                               uint8_t hold_yaw)
 {
     uint8_t raw[MPU6050_BURST_LEN];
     HAL_StatusTypeDef status = MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, raw, MPU6050_BURST_LEN);
@@ -237,6 +238,11 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
         }
         if (status != HAL_OK)
         {
+            if (hold_yaw != 0U)
+            {
+                s_has_prev_sample = 0U;
+                s_prev_gz_dps = 0.0f;
+            }
             return status;
         }
     }
@@ -276,14 +282,22 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
     int16_t gy_raw   = MPU6050_CombineInt16(raw[10], raw[11]);
     int16_t gz_raw   = MPU6050_CombineInt16(raw[12], raw[13]);
 
+    float gz_dps = ((float)gz_raw / MPU6050_GYRO_SENS_500DPS) - s_gyro_z_bias_dps;
+    if (gz_dps > MPU6050_GZ_MAX_DPS || gz_dps < -MPU6050_GZ_MAX_DPS)
+    {
+        /* 切断梯形积分，保留上次有效数据及时间，避免用零角速度误判转向已停稳。 */
+        s_prev_gz_dps      = 0.0f;
+        s_last_update_tick = now;
+        s_has_prev_sample  = 0U;
+        return HAL_ERROR;
+    }
+
     s_data.ax_g   = (float)ax_raw / MPU6050_ACCEL_SENS_2G;
     s_data.ay_g   = (float)ay_raw / MPU6050_ACCEL_SENS_2G;
     s_data.az_g   = (float)az_raw / MPU6050_ACCEL_SENS_2G;
     s_data.temp_c = ((float)temp_raw / 340.0f) + 36.53f;
     s_data.gx_dps = (float)gx_raw / MPU6050_GYRO_SENS_500DPS;
     s_data.gy_dps = (float)gy_raw / MPU6050_GYRO_SENS_500DPS;
-
-    float gz_dps = ((float)gz_raw / MPU6050_GYRO_SENS_500DPS) - s_gyro_z_bias_dps;
     s_data.gz_dps = gz_dps;
 
     /* 小死区滤波，抑制静止零漂 */
@@ -293,15 +307,19 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
         gz_eff = 0.0f;
     }
 
-    /* 梯形积分累加连续展开航向角 */
-    if (dt_s > 0.0f)
+    /* 停稳时舍弃整段积分，复位前一帧角速度，避免松刹时补积静止噪声。 */
+    if (hold_yaw != 0U)
+    {
+        gz_eff = 0.0f;
+    }
+    else if (dt_s > 0.0f)
     {
         s_data.yaw_deg += 0.5f * (s_prev_gz_dps + gz_eff) * dt_s;
     }
 
     s_prev_gz_dps      = gz_eff;
     s_last_update_tick = now;
-    s_has_prev_sample  = 1U;
+    s_has_prev_sample  = (hold_yaw == 0U);
 
     s_stats.read_ok++;
     s_stats.last_ok_tick = now;
@@ -452,13 +470,18 @@ float MPU6050_GetGyroZBias(void)
 /* 自动按 HAL_GetTick() 间隔读取数据并更新航向角 */
 HAL_StatusTypeDef MPU6050_Update(void)
 {
-    return MPU6050_UpdateInternal(1U, 0.0f);
+    return MPU6050_UpdateInternal(1U, 0.0f, 0U);
+}
+
+HAL_StatusTypeDef MPU6050_UpdateWithYawHold(uint8_t hold_yaw)
+{
+    return MPU6050_UpdateInternal(1U, 0.0f, hold_yaw);
 }
 
 /* 按显式固定时间步长 dt_s（s）读取数据并更新航向角 */
 HAL_StatusTypeDef MPU6050_UpdateDt(float dt_s)
 {
-    return MPU6050_UpdateInternal(0U, dt_s);
+    return MPU6050_UpdateInternal(0U, dt_s, 0U);
 }
 
 /* 重置当前航向角与积分历史 */

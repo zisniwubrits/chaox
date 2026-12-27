@@ -49,6 +49,7 @@ extern "C" {
 
 /* ======================== 2. IMU 与航向控制参数 ======================== */
 #define MISSION_IMU_PERIOD_MS              10U     /* MPU6050 航向角积分更新周期（ms，100 Hz） */
+#define MISSION_YAW_HOLD_STOP_CMS          0.5f    /* STOP 模式下双侧轮速绝对值均不超过此值才暂停航向积分 */
 #define MISSION_TRACK_PERIOD_MS            1U      /* 五路灰度采样周期（ms，1 kHz） */
 
 /* 航向角方向符号：+1.0f 表示逆时针（左转）为正；若 MPU6050 倒装则改为 -1.0f */

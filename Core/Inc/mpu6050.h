@@ -37,6 +37,10 @@ extern "C" {
 #define MPU6050_GZ_DEADBAND_DPS         0.15f        /* Z 轴陀螺仪积分死区（°/s） */
 #endif
 
+#ifndef MPU6050_GZ_MAX_DPS
+#define MPU6050_GZ_MAX_DPS              320.0f       /* 去零偏后超出该幅值的 Z 轴角速度视为无效帧 */
+#endif
+
 #ifndef MPU6050_MAX_DT_S
 #define MPU6050_MAX_DT_S                0.1f         /* 航向积分单步最大 dt 限幅（s） */
 #endif
@@ -103,6 +107,8 @@ void MPU6050_SetGyroZBias(float bias_dps);
 float MPU6050_GetGyroZBias(void);
 
 HAL_StatusTypeDef MPU6050_Update(void);
+/* hold_yaw 非零时仍采样并维护在线状态，仅暂停航向积分。 */
+HAL_StatusTypeDef MPU6050_UpdateWithYawHold(uint8_t hold_yaw);
 HAL_StatusTypeDef MPU6050_UpdateDt(float dt_s);
 
 void MPU6050_ResetYaw(float yaw_deg);
