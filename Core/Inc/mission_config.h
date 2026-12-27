@@ -132,7 +132,10 @@ extern "C" {
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
 #define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 达到该转角直接出弧（含 90 ms 刹车惯性约 85°~86° 停稳） */
+#define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
+#define MISSION_T1_ARC_SLOW_CMS            9.0f
+#define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        83.0f   /* 提前刹车，减少出弧滑行 */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       78.0f   /* 开始检测主路 T 字口的最小转角 */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
@@ -141,6 +144,13 @@ extern "C" {
 #endif
 #define MISSION_MAP_T1_HORIZ_CM            14.0f   /* 45° 落点回正 0° 后到 R30 圆弧起点的剩余水平段距离（cm） */
 #define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
+
+/* 仅任务二并线至十字对齐的主直道，支线与五边形仍用轻微灰度修正。 */
+#define MISSION_T2_MAIN_TRACK_KP           0.9f
+#define MISSION_T2_MAIN_TRACK_MAX_CMS      4.0f
+#define MISSION_T2_MAIN_YAW_BAND_DEG       3.0f    /* 窄线可见时，带内由灰度回中和角速度阻尼控制 */
+#define MISSION_T2_MAIN_ENTRY_YAW_DEG      3.0f    /* 并线后起步全白时，朝主线内侧保持小偏角 */
+#define MISSION_T2_MAIN_ENTRY_CM           12.0f   /* 首次见窄线或到达此里程后取消偏角 */
 
 #define MISSION_ARC_LOCK_MS                300U    /* 入弧前 300 ms 屏蔽与预期弯道方向相反的外侧单灯 */
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */

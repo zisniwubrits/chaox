@@ -3,7 +3,7 @@
 ## 当前状态
 
 - 通用转向的 `max_pwm` 仅选速度档。前瞻误差增益为 0.30 (cm/s)/°，单轮目标幅值 6～13 cm/s，慢档最高 10 cm/s。
-- `mission_config.h` 为任务一地图版 R30 单独配置循迹速度、灰度增益、找线速度及出弧阈值。
+- `mission_config.h` 为 R30 末段单设降速角度、循迹和找线速度。任务二主直道的回中增益、限幅和入道偏角独立于任务一前段和五边形。
 - 接口层与实现一致。
 - 手写头文件共 7 个：`motor.h`、`track.h`、`PID.h`、`vision_uart.h`、`mpu6050.h`、`mission_config.h`、`mission.h`；CubeMX 生成头文件新增 `usart.h`、`i2c.h`。
 - 接口更新：`track.h` 改为 `uint8_t Track_Read(void)` 返回有效帧标志、新增 `Track_ResetState()` 并清理了重复的 `Lost_Flag` 声明；`PID.h` 新增 `PID_Reset()`。
@@ -21,8 +21,8 @@
 
 ## 最近更新
 
+- 2026-12-27 增加 R30 末段和主直道回中参数，出弧门限改为 83°。
 - 2026-12-26 通用转向改用轮速参数，停稳保持 60 ms，超时 2200 ms，任务一转 45° 前单独刹停 60 ms。
 - 2026-12-26 地图版 R30 改用灰度循迹参数，移除里程推算航向的配置。
 - 2026-12-19 新增 `vision_uart.h`、`mpu6050.h`、`mission_config.h`、`mission.h` 及 CubeMX 生成的 `usart.h`、`i2c.h`。
 - 2026-12-19 更新 `track.h`（`Track_Read()` 返回有效帧标志、新增 `Track_ResetState()`、清理重复 `Lost_Flag` 声明）与 `PID.h`（新增 `PID_Reset()`）。
-- 2026-12-09 建立接口清单与"改三处"约定。

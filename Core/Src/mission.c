@@ -216,6 +216,7 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
 }
 
 static uint8_t s_arc_committed;
+static uint8_t s_main_entry;
 #if (MISSION_MAP_GUIDED_T1 == 0U)
 /* 只在任务一水平段及 R30 使用，重找线不丢失已经走过的里程。 */
 static uint8_t s_scan_phase, s_rejoin_retry;
@@ -245,6 +246,9 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
         s_last_line_tick = now;
 #endif
     }
+    /* 仅从弧后原地回正且全白时启用，直接从任务二起跑不带偏角。 */
+    s_main_entry = (s_state == MISSION_T1_MERGE_MAIN && next_state == MISSION_T2_TO_MARK2 &&
+                    Track_BlackCount() == 0U);
     s_state               = next_state;
     s_state_tick          = now;
     s_state_start_dist_cm = Encoder_GetDistanceCm();
@@ -520,41 +524,61 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
     }
 }
 
-/* 地图主导直行原语：以陀螺仪 target_yaw 航向保持为主，有线时仅叠加极轻柔灰度微调，全白完全忽略。 */
+/* 主直道见窄线优先回中，进缝全白和横带只保向。其余地图段仍用轻微灰度修正。 */
 static void Mission_DriveMapHeading(float target_yaw, float speed_cms, uint8_t use_light_track)
 {
-    float   yaw_err = MPU6050_AngleDiff(target_yaw, Motion_GetYawWrapped());
-    float   gz      = (Motion_IsImuOnline() != 0U) ? Motion_GetGyroZ() : 0.0f;
-    float   diff    = Mission_ClampF((0.45f * yaw_err) - (0.04f * gz), -8.0f, 8.0f);
-    uint8_t cnt     = Track_BlackCount();
+    uint8_t cnt = Track_BlackCount();
+    uint8_t narrow = (use_light_track != 0U && Lost_Flag == 0U && cnt >= 1U && cnt <= 2U);
+    uint8_t main_line = (s_state == MISSION_T2_TO_MARK2 || s_state == MISSION_T2_TO_CROSS ||
+                         s_state == MISSION_T2_CROSS_ALIGN);
 
-    if (use_light_track != 0U && Lost_Flag == 0U && cnt >= 1U && cnt <= 2U)
+    if (s_main_entry != 0U)
     {
-        float trk_trim = Mission_ClampF((float)Track_Error * 0.7f,
-                                        -MISSION_MAP_LIGHT_TRACK_MAX_CMS,
-                                        MISSION_MAP_LIGHT_TRACK_MAX_CMS);
+        if (narrow || Mission_StateDistCm() >= MISSION_T2_MAIN_ENTRY_CM)
+        {
+            s_main_entry = 0U;
+        }
+        else if (cnt == 0U)
+        {
+            target_yaw += (s_d1 == 2U) ? MISSION_T2_MAIN_ENTRY_YAW_DEG : -MISSION_T2_MAIN_ENTRY_YAW_DEG;
+        }
+    }
+
+    float yaw_err = MPU6050_AngleDiff(target_yaw, Motion_GetYawWrapped());
+    float gz = (Motion_IsImuOnline() != 0U) ? Motion_GetGyroZ() : 0.0f;
+    if (main_line && narrow)
+    {
+        yaw_err -= Mission_ClampF(yaw_err, -MISSION_T2_MAIN_YAW_BAND_DEG, MISSION_T2_MAIN_YAW_BAND_DEG);
+    }
+    float diff = Mission_ClampF((0.45f * yaw_err) - (0.04f * gz), -8.0f, 8.0f);
+    if (narrow)
+    {
+        float gain = main_line ? MISSION_T2_MAIN_TRACK_KP : 0.7f;
+        float limit = main_line ? MISSION_T2_MAIN_TRACK_MAX_CMS : MISSION_MAP_LIGHT_TRACK_MAX_CMS;
+        float trk_trim = Mission_ClampF((float)Track_Error * gain, -limit, limit);
         diff = Mission_ClampF(diff + trk_trim, -8.0f, 8.0f);
     }
 
     float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, 22.0f);
     float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, 22.0f);
     Motion_SetTargetSpeed(left_cms, right_cms);
-    Motion_SetMode(MOTION_MODE_STRAIGHT);
+    Motion_SetMode((s_state == MISSION_T2_CROSS_ALIGN) ? MOTION_MODE_HEADING : MOTION_MODE_STRAIGHT);
 }
 
 #if (MISSION_MAP_GUIDED_T1 != 0U)
 /* R30 有线时仅按滤波灰度纠偏，丢线时按已知弯向刹住内轮找线。 */
-static void Mission_TrackR30Arc(int8_t dir)
+static void Mission_TrackR30Arc(int8_t dir, float turn)
 {
+    uint8_t slow = (turn >= MISSION_T1_ARC_SLOW_YAW_DEG);
     if (Lost_Flag != 0U)
     {
-        Motion_SetTargetSpeed((dir < 0) ? MISSION_T1_ARC_RECOVER_OUTER_CMS : 0.0f,
-                              (dir > 0) ? MISSION_T1_ARC_RECOVER_OUTER_CMS : 0.0f);
+        float outer = slow ? MISSION_T1_ARC_SLOW_OUTER_CMS : MISSION_T1_ARC_RECOVER_OUTER_CMS;
+        Motion_SetTargetSpeed((dir < 0) ? outer : 0.0f, (dir > 0) ? outer : 0.0f);
         Motion_SetMode(MOTION_MODE_RECOVER);
         return;
     }
 
-    float speed = MISSION_T1_ARC_SPEED_CMS;
+    float speed = slow ? MISSION_T1_ARC_SLOW_CMS : MISSION_T1_ARC_SPEED_CMS;
     /* S0/S1 压黑时误差为正，左慢右快向左纠偏；S3/S4 压黑时向右纠偏。 */
     float diff = Mission_ClampF(MISSION_T1_ARC_TRACK_KP * (float)Track_Error,
                                 -speed, speed);
@@ -913,9 +937,9 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             }
             s_arc_committed = 1U;
 
-#if (MISSION_STOP_AFTER_TASK1 == 0U)
-            /* 航向只用于出弧。每个灰度采样周期至多计一次 T 字口。 */
+            /* 航向仅决定末段降速和出弧，弧线仍由灰度控制。 */
             float turn = (float)dir * Motion_GetYawWrapped();
+#if (MISSION_STOP_AFTER_TASK1 == 0U)
             if (turn < MISSION_T1_ARC_T_MIN_YAW_DEG)
             {
                 s_bar_hit_cnt = 0U;
@@ -933,7 +957,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 break;
             }
 #endif
-            Mission_TrackR30Arc(dir);
+            Mission_TrackR30Arc(dir, turn);
             break;
         }
 #else
@@ -1226,7 +1250,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
         case MISSION_T2_CROSS_ALIGN:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeadingSpeed(0.0f, MISSION_SPEED_ALIGN_CMS);
+            Mission_DriveMapHeading(0.0f, MISSION_SPEED_ALIGN_CMS, 1U);
 
             if (dist >= MISSION_PIVOT_ALIGN_CM || elapsed >= 1500U)
             {
