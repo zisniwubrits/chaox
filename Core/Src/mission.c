@@ -516,7 +516,10 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
         MPU6050_ResetYaw(0.0f);
         Track_ResetState();
         PID_Reset();
-#if (MISSION_START_AT_TASK2 != 0U)
+#if (MISSION_START_AT_T2_CROSS != 0U)
+        s_d2 = MISSION_FALLBACK_D2;
+        Mission_EnterState(MISSION_T2_TO_CROSS, now);
+#elif (MISSION_START_AT_TASK2 != 0U)
         Mission_EnterState(MISSION_T2_TO_MARK2, now);
 #else
         Mission_EnterState(MISSION_T1_TO_MARK1, now);
@@ -1224,7 +1227,11 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
             Mission_UpdateCrossRearm(track_tick);
 
+#if (MISSION_START_AT_T2_CROSS != 0U)
+            if (dist < 5.0f || s_cross_rearmed == 0U)
+#else
             if (dist < 10.0f || s_cross_rearmed == 0U)
+#endif
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
@@ -1417,7 +1424,11 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
             Mission_UpdateCrossRearm(track_tick);
 
+#if (MISSION_START_AT_T2_CROSS != 0U)
+            if (dist < 3.0f || s_cross_rearmed == 0U)
+#else
             if (dist < 14.0f || s_cross_rearmed == 0U)
+#endif
             {
                 Track_ClearCrossFlag();
                 s_bar_hit_cnt = 0U;
