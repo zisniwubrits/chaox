@@ -204,7 +204,8 @@ extern "C" {
 #define MISSION_PENT_EXIT_MIN_TURN_DEG     250.0f  /* 第 5 条边走完出圈所需的最小累计转角（deg，过滤前 4 条边） */
 #define MISSION_PENT_EXIT_YAW_TOL_DEG      32.0f   /* 第 5 条边走完时与末边对应角（∓36°）的允许航向偏差（deg） */
 #define MISSION_PENT_EXIT_CORNER_COUNT     4U      /* 走完 4 个拐角（进入第 5 条边）即允许按拐角+里程出圈 */
-#define MISSION_PENT_EXIT_CORNER_MIN_CM    72.0f   /* 拐角计数出圈判据的最小累计里程（cm） */
+#define MISSION_PENT_EXIT_CORNER_MIN_CM    80.0f   /* 拐角计数出圈判据的最小累计里程（cm） */
+#define MISSION_PENT_EXIT_CORNER_MIN_TURN_DEG 220.0f /* 拐角计数出圈判据的最小净累计转角下限（deg） */
 #define MISSION_PENT_EXIT_EDGE_MIN_CM      8.0f    /* 第 5 条边最短循迹里程门控（cm，最近一次拐角见线后至少走满此里程才允许出圈） */
 #define MISSION_PENT_CORNER_MIN_TURN_DEG   30.0f   /* 单次 RECOVER 旋转满此角度后重新见线才计为完成 1 个拐角（deg） */
 #define MISSION_PENT_EXIT_REL_TURN_DEG     54.0f   /* 五边形末边回接入顶点后转向返程支线的相对转角（deg） */

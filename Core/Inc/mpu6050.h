@@ -46,19 +46,23 @@ extern "C" {
 #endif
 
 #ifndef MPU6050_GZ_MAX_ABS_DPS
-#define MPU6050_GZ_MAX_ABS_DPS          300.0f       /* 单帧物理绝对值上限（°/s），超出视为硬毛刺 */
+#define MPU6050_GZ_MAX_ABS_DPS          260.0f       /* 单帧物理绝对值上限（°/s），超出视为硬毛刺 */
 #endif
 
 #ifndef MPU6050_GZ_MAX_STEP_DPS
-#define MPU6050_GZ_MAX_STEP_DPS         160.0f       /* 单帧 10 ms 跳变上限（°/s），超出视为跳变毛刺 */
+#define MPU6050_GZ_MAX_STEP_DPS         140.0f       /* 单帧 10 ms 跳变上限（°/s），超出视为跳变毛刺 */
 #endif
 
 #ifndef MPU6050_GZ_GLITCH_MAX_STREAK
-#define MPU6050_GZ_GLITCH_MAX_STREAK    3U           /* 连续跳变拒帧上限，防永久锁死 */
+#define MPU6050_GZ_GLITCH_MAX_STREAK    5U           /* 连续跳变拒帧上限，防永久锁死 */
 #endif
 
 #ifndef MPU6050_MAX_DT_S
-#define MPU6050_MAX_DT_S                0.1f         /* 航向积分单步最大 dt 限幅（s） */
+#define MPU6050_MAX_DT_S                0.03f        /* 航向积分单步最大 dt 限幅（s），防 I2C 卡顿恢复放大异常角速度 */
+#endif
+
+#ifndef MPU6050_MAX_STEP_YAW_DEG
+#define MPU6050_MAX_STEP_YAW_DEG        4.5f         /* 单帧航向积分增量硬限幅（°），正常 10 ms 最高约 1.8° */
 #endif
 
 #ifndef MPU6050_CALIB_DEFAULT_SAMPLES

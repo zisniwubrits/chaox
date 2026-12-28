@@ -1319,14 +1319,15 @@ static void Mission_FollowPentagon(uint32_t now, uint32_t elapsed, float dist)
     }
     else
     {
-        /* 走完末边并短前移对齐后，满足“拐角计数+里程”或“陀螺仪累计转角+末边航向”任一判据，
+        /* 走完末边并短前移对齐后，满足“拐角计数+里程+净转角”或“陀螺仪累计转角+末边航向”任一判据，
          * 且距最近一次拐角见线已走满末边最短里程，才退出五边形，
          * 按相对转角转向返程支线，避免陀螺仪漂移导致漏出圈或沿末边冲过顶点。 */
         float exit_edge_yaw = -MISSION_PENT_ENTRY_YAW_DEG * dir;
         uint8_t at_exit_edge =
             ((dist - s_pent.last_corner_dist_cm) >= MISSION_PENT_EXIT_EDGE_MIN_CM &&
              ((s_pent.corners_done >= MISSION_PENT_EXIT_CORNER_COUNT &&
-               dist >= MISSION_PENT_EXIT_CORNER_MIN_CM) ||
+               dist >= MISSION_PENT_EXIT_CORNER_MIN_CM &&
+               loop_turn_deg >= MISSION_PENT_EXIT_CORNER_MIN_TURN_DEG) ||
               (dist >= MISSION_PENT_LOOP_MIN_CM &&
                loop_turn_deg >= MISSION_PENT_EXIT_MIN_TURN_DEG &&
                Mission_Fabs(MPU6050_AngleDiff(exit_edge_yaw, cur_yaw)) <= MISSION_PENT_EXIT_YAW_TOL_DEG)))
@@ -1407,6 +1408,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             Track_ClearCrossFlag();
             if (Mission_StepRecog(2U, MISSION_FALLBACK_D2, &s_d2, now) != 0U)
             {
+                MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T2_TO_CROSS, now);
