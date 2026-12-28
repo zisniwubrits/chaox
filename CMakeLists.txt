@@ -40,13 +40,14 @@ if(NOT CHAOX_MOTOR_DISABLE MATCHES "^[01]$")
     message(FATAL_ERROR "CHAOX_MOTOR_DISABLE 只能是 0 或 1，当前值: '${CHAOX_MOTOR_DISABLE}'")
 endif()
 
-# 编译期路线镜像开关（注入 Core/Inc/mission_config.h 的 CHAOX_ROUTE_MIRROR）：
-#   0 = 默认路线（d1=2, d2=4, d3=6, 返程 2 号侧）
-#   1 = 镜像路线（d1=3, d2=5, d3=7, 返程 3 号侧）
-# 切换：cmake -S . -B build/Debug -DCHAOX_ROUTE_MIRROR=1（或 flash.py --mirror / 勾选「镜像路线」）
-set(CHAOX_ROUTE_MIRROR "0" CACHE STRING "0 = 默认路线（2/4/6，默认）；1 = 镜像路线（3/5/7）")
-if(NOT CHAOX_ROUTE_MIRROR MATCHES "^[01]$")
-    message(FATAL_ERROR "CHAOX_ROUTE_MIRROR 只能是 0 或 1，当前值: '${CHAOX_ROUTE_MIRROR}'")
+# 编译期路线模式开关（注入 Core/Inc/mission_config.h 的 CHAOX_ROUTE_MIRROR）：
+#   0 = 固定默认路线（d1=2, d2=4, d3=6）
+#   1 = 固定镜像路线（d1=3, d2=5, d3=7）
+#   2 = 固件内逐轮交替（第1轮 2/4/6 -> 第2轮 3/5/7 -> 第3轮 2/4/6 ...）
+# 切换：cmake -S . -B build/Debug -DCHAOX_ROUTE_MIRROR=<0|1|2>（或 flash.py --no-mirror / --mirror / --alternate）
+set(CHAOX_ROUTE_MIRROR "0" CACHE STRING "0 = 固定 2/4/6（默认）；1 = 固定 3/5/7；2 = 逐轮交替 246<->357")
+if(NOT CHAOX_ROUTE_MIRROR MATCHES "^[012]$")
+    message(FATAL_ERROR "CHAOX_ROUTE_MIRROR 只能是 0、1 或 2，当前值: '${CHAOX_ROUTE_MIRROR}'")
 endif()
 
 # Create an executable object type

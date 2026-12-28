@@ -94,11 +94,11 @@ extern "C" {
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
 #ifndef CHAOX_ROUTE_MIRROR
-#define CHAOX_ROUTE_MIRROR                 0U      /* 0U = 默认路线（d1=2,d2=4,d3=6）；1U = 镜像路线（d1=3,d2=5,d3=7） */
+#define CHAOX_ROUTE_MIRROR                 0U      /* 0U = 固定 2/4/6；1U = 固定 3/5/7；2U = 逐轮交替 246<->357 */
 #endif
 
 /* 调试/超时兜底默认数字（视觉离线或超时时启用，防止赛中永久停滞） */
-#if (CHAOX_ROUTE_MIRROR != 0U)
+#if (CHAOX_ROUTE_MIRROR == 1U)
 #define MISSION_FALLBACK_D1                3U      /* 阶段 1 镜像默认数字（合法集合 {2, 3}） */
 #define MISSION_FALLBACK_D2                5U      /* 阶段 2 镜像默认数字（合法集合 {4, 5}） */
 #define MISSION_FALLBACK_D3                7U      /* 阶段 3 镜像默认数字（合法集合 {6, 7, 8, 9}） */

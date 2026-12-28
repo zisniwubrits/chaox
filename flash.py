@@ -77,6 +77,7 @@ MOTOR_OFF_LABEL = "电机禁转（测试版）"
 MOTOR_UNKNOWN_LABEL = "未知（未找到编译记录）"
 MIRROR_OFF_LABEL = "默认路线（2/4/6）"
 MIRROR_ON_LABEL = "镜像路线（3/5/7）"
+MIRROR_ALT_LABEL = "逐轮交替（246↔357）"
 MIRROR_UNKNOWN_LABEL = "未知（未找到编译记录）"
 PROBE_MISSING_MARKER = "unable to find a matching cmsis-dap device"
 TAIL_LINES = 30
@@ -194,22 +195,24 @@ def motor_state_label(state):
 
 
 def mirror_state_label(state):
-    """state: 0 = 默认路线（2/4/6）；1 = 镜像路线（3/5/7）；None = 未知。"""
+    """state: 0 = 默认路线（2/4/6）；1 = 镜像路线（3/5/7）；2 = 逐轮交替（246↔357）；None = 未知。"""
     if state == 0:
         return MIRROR_OFF_LABEL
     if state == 1:
         return MIRROR_ON_LABEL
+    if state == 2:
+        return MIRROR_ALT_LABEL
     return MIRROR_UNKNOWN_LABEL
 
 
 def _flag_value(text, macro="CHAOX_MOTOR_DISABLE"):
-    """从命令行文本里取 -D<macro>=<0|1> 的值；找不到返回 None。"""
+    """从命令行文本里取 -D<macro>=<0|1|2> 的值；找不到返回 None。"""
     key = macro + "="
     idx = text.find(key)
     if idx < 0:
         return None
     ch = text[idx + len(key): idx + len(key) + 1]
-    return int(ch) if ch in ("0", "1") else None
+    return int(ch) if ch in ("0", "1", "2") else None
 
 
 def _macro_state_from_compile_db(file_suffix, macro):
@@ -236,7 +239,7 @@ def _macro_state_from_compile_db(file_suffix, macro):
                 for arg in args:
                     if isinstance(arg, str) and arg.startswith(prefix):
                         val = arg.split("=", 1)[1]
-                        if val in ("0", "1"):
+                        if val in ("0", "1", "2"):
                             return int(val)
         except Exception:
             continue
@@ -262,7 +265,7 @@ def _macro_state_from_cache(macro):
         for line in MOTOR_CACHE.read_text(encoding="utf-8", errors="replace").splitlines():
             if line.startswith(key):
                 val = line.split("=", 1)[1].strip() if "=" in line else ""
-                if val in ("0", "1"):
+                if val in ("0", "1", "2"):
                     return int(val)
     except Exception:
         return None
@@ -530,7 +533,7 @@ def build_elf(on_line, proc_box=None, motor_enable=False, route_mirror=False):
 
     desired = 0 if motor_enable else 1
     desired_label = motor_state_label(desired)
-    desired_mirror = 1 if route_mirror else 0
+    desired_mirror = int(route_mirror) if isinstance(route_mirror, int) and not isinstance(route_mirror, bool) else (1 if route_mirror else 0)
     desired_mirror_label = mirror_state_label(desired_mirror)
     prev_state = read_motor_state()
     prev_mirror = read_mirror_state()
@@ -551,7 +554,9 @@ def build_elf(on_line, proc_box=None, motor_enable=False, route_mirror=False):
     else:
         on_line("[电机] 电机禁转测试版：左右电机输出函数只做 Motor_Stop（安全，默认）。")
     if desired_mirror == 1:
-        on_line("[路线] 已选择「镜像路线」：无视觉默认数字切换为 d1=3, d2=5, d3=7（返程 3 号侧）。")
+        on_line("[路线] 已选择「镜像路线」：无视觉默认数字切换为 d1=3, d2=5, d3=7。")
+    elif desired_mirror == 2:
+        on_line("[路线] 已选择「逐轮交替」：上电第 1 轮 2/4/6，第 2 轮自动 3/5/7，逐轮交替。")
 
     rc = _configure_build(cmake, desired, desired_mirror, on_line, proc_box)
     if rc != 0:
@@ -676,7 +681,7 @@ def flash_elf(on_line, proc_box=None, expected_motor=None, expected_mirror=None)
         on_line("[错误] 所选路线模式为「%s」，但当前 build/Debug 固件是「%s」；未重新编译，已取消烧录。"
                 % (mirror_state_label(expected_mirror), actual_m))
         on_line("        请改用「编译+烧录」/「仅编译」，或命令行 --build-only %s 重新构建后再烧。"
-                % ("--mirror" if expected_mirror == 1 else "--no-mirror"))
+                % ("--mirror" if expected_mirror == 1 else ("--alternate" if expected_mirror == 2 else "--no-mirror")))
         return 1
 
     openocd_exe, source, err = find_openocd()
@@ -955,18 +960,14 @@ def run_gui():
                 bar, text="启动马达（取消=电机禁转测试版）", variable=self.motor_var
             )
             self.chk_motor.pack(side="left", padx=(8, 0))
-            # 路线镜像选项：默认不勾选 = 默认路线（2/4/6）；勾选 = 镜像路线（3/5/7）
-            self.mirror_var = tk.BooleanVar(value=False)
-            self.chk_mirror = ttk.Checkbutton(
-                bar, text="镜像路线（3/5/7）", variable=self.mirror_var
+            # 路线模式下拉：0=默认 2/4/6，1=镜像 3/5/7，2=逐轮交替 246↔357
+            ttk.Label(bar, text="路线：", foreground="#555").pack(side="left", padx=(10, 2))
+            self._route_choices = (MIRROR_OFF_LABEL, MIRROR_ON_LABEL, MIRROR_ALT_LABEL)
+            self.route_var = tk.StringVar(value=MIRROR_OFF_LABEL)
+            self.cmb_route = ttk.Combobox(
+                bar, textvariable=self.route_var, values=self._route_choices, state="readonly", width=18
             )
-            self.chk_mirror.pack(side="left", padx=(10, 0))
-            # 镜像交替选项：勾选后，每次「编译+烧录」成功自动切换 2/4/6 <-> 3/5/7
-            self.alt_var = tk.BooleanVar(value=False)
-            self.chk_alt = ttk.Checkbutton(
-                bar, text="烧后交替", variable=self.alt_var
-            )
-            self.chk_alt.pack(side="left", padx=(10, 0))
+            self.cmb_route.pack(side="left")
 
             # 状态栏：辅助文字 #555，右侧「探针」状态与日志目录提示 #888。
             # 先按 side="bottom" 打包，保证窗口再矮也不会被日志区挤掉。
@@ -1039,14 +1040,15 @@ def run_gui():
                         b.state(["disabled"])
                 except Exception:
                     pass
-            for chk in (self.chk_motor, self.chk_mirror, self.chk_alt):
-                try:
-                    if enabled:
-                        chk.state(["!disabled"])
-                    else:
-                        chk.state(["disabled"])
-                except Exception:
-                    pass
+            try:
+                if enabled:
+                    self.chk_motor.state(["!disabled"])
+                    self.cmb_route.configure(state="readonly")
+                else:
+                    self.chk_motor.state(["disabled"])
+                    self.cmb_route.configure(state="disabled")
+            except Exception:
+                pass
 
         # ---- 任务调度（后台线程 + 队列，UI 只在主线程更新）----
         def start_task(self, do_build, do_flash):
@@ -1060,8 +1062,9 @@ def run_gui():
             else:
                 label = "仅烧录"
             motor_enable = bool(self.motor_var.get())
-            route_mirror = bool(self.mirror_var.get())
-            self._begin(label, ("task", do_build, do_flash, motor_enable, route_mirror))
+            route_val = self.route_var.get()
+            route_mode = 1 if route_val == MIRROR_ON_LABEL else (2 if route_val == MIRROR_ALT_LABEL else 0)
+            self._begin(label, ("task", do_build, do_flash, motor_enable, route_mode))
 
         def start_probe(self):
             if self.running:
@@ -1089,10 +1092,8 @@ def run_gui():
                        0 if motor_enable else 1)
                 )
                 self.append_log(
-                    "[路线选项] 镜像路线：%s → %s（CHAOX_ROUTE_MIRROR=%d）"
-                    % ("勾选" if route_mirror else "未勾选（默认）",
-                       mirror_state_label(1 if route_mirror else 0),
-                       1 if route_mirror else 0)
+                    "[路线选项] %s（CHAOX_ROUTE_MIRROR=%d）"
+                    % (mirror_state_label(route_mirror), route_mirror)
                 )
             t = threading.Thread(target=self._worker, args=(job,), name="chaox-worker", daemon=True)
             t.start()
@@ -1109,7 +1110,7 @@ def run_gui():
                 else:
                     _, do_build, do_flash, motor_enable, route_mirror = job
                     desired = 0 if motor_enable else 1
-                    desired_mirror = 1 if route_mirror else 0
+                    desired_mirror = int(route_mirror)
                     if do_build:
                         rc = build_elf(
                             on_line,
@@ -1184,14 +1185,8 @@ def run_gui():
             state = read_motor_state()
             mirror_state = read_mirror_state()
             if rc == 0:
-                if do_flash and bool(self.alt_var.get()):
-                    next_mirror = not route_mirror
-                    self.mirror_var.set(next_mirror)
-                    alt_note = "；已自动切换下次为：%s" % mirror_state_label(1 if next_mirror else 0)
-                else:
-                    alt_note = ""
-                msg = "成功：%s 完成（退出码 0）；固件：%s / %s%s。" % (
-                    label, motor_state_label(state), mirror_state_label(mirror_state), alt_note
+                msg = "成功：%s 完成（退出码 0）；固件：%s / %s。" % (
+                    label, motor_state_label(state), mirror_state_label(mirror_state)
                 )
                 self.status_var.set(msg)
                 self.append_log("===== %s  结束：%s =====" % (time.strftime("%H:%M:%S"), msg))
@@ -1300,9 +1295,6 @@ def main(argv=None):
     if (saw_mirror and saw_no_mirror) or (saw_alternate and (saw_mirror or saw_no_mirror)):
         sys.stderr.write("[错误] --mirror / --no-mirror / --alternate 不能同时使用。\n")
         return 2
-    if saw_alternate and saw_no_build:
-        sys.stderr.write("[错误] --alternate 需要切换路线并重新编译，不能与 --no-build 同用。\n")
-        return 2
     if saw_probe and (saw_no_build or saw_build_only or saw_motor or saw_no_motor or saw_mirror or saw_no_mirror or saw_alternate):
         sys.stderr.write("[错误] --probe 只用于探测连接，不能与构建/烧录/模式参数同用。\n")
         return 2
@@ -1326,12 +1318,11 @@ def main(argv=None):
     do_flash = not saw_build_only
     motor_enable = saw_motor  # 默认 --no-motor（不勾选，安全）
     if saw_alternate:
-        cur_mirror = read_mirror_state()
-        route_mirror = (cur_mirror != 1)  # 当前是 0(2/4/6) 或未知 -> 切 1(3/5/7)；当前是 1(3/5/7) -> 切 0(2/4/6)
-        print("[交替模式] 当前固件路线：%s → 本次切换为：%s"
-              % (mirror_state_label(cur_mirror), mirror_state_label(1 if route_mirror else 0)), flush=True)
+        route_mirror = 2
+    elif saw_mirror:
+        route_mirror = 1
     else:
-        route_mirror = saw_mirror  # 默认 --no-mirror（默认路线 2/4/6）
+        route_mirror = 0
     print("chaox 构建/烧录工具（命令行）  仓库: %s" % ROOT, flush=True)
 
     rc = 0
@@ -1343,7 +1334,7 @@ def main(argv=None):
     if do_flash:
         # 显式给了模式参数，或刚刚构建过：校验现有固件与期望模式一致；纯 --no-build 未指定则只报告实际模式
         expected = (0 if motor_enable else 1) if (saw_motor or saw_no_motor or do_build) else None
-        expected_mirror = (1 if route_mirror else 0) if (saw_mirror or saw_no_mirror or saw_alternate or do_build) else None
+        expected_mirror = route_mirror if (saw_mirror or saw_no_mirror or saw_alternate or do_build) else None
         rc = flash_elf(_print_line, expected_motor=expected, expected_mirror=expected_mirror)
         if rc != 0:
             print("\n[失败] 烧录未通过。退出码 %d" % rc, flush=True)
@@ -1352,7 +1343,7 @@ def main(argv=None):
     state = read_motor_state()
     mirror_state = read_mirror_state()
     want = 0 if motor_enable else 1
-    want_mirror = 1 if route_mirror else 0
+    want_mirror = route_mirror
     if do_build and do_flash:
         print("\n[成功] 构建 + 烧录全部完成。电机：%s（CHAOX_MOTOR_DISABLE=%d） | 路线：%s（CHAOX_ROUTE_MIRROR=%d）。"
               % (motor_state_label(state), want, mirror_state_label(mirror_state), want_mirror), flush=True)

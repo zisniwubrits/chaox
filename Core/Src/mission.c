@@ -70,9 +70,14 @@ static uint32_t        s_led_tick       = 0U;
 static uint8_t         s_led_on         = 0U;
 
 /* 识别到的三阶段数字与对侧出口 */
+static uint8_t         s_run_mirror     = (CHAOX_ROUTE_MIRROR == 1U) ? 1U : 0U;
 static uint8_t         s_d1             = MISSION_FALLBACK_D1;
 static uint8_t         s_d2             = MISSION_FALLBACK_D2;
 static uint8_t         s_d3             = MISSION_FALLBACK_D3;
+
+static uint8_t Mission_FallbackD1(void) { return (s_run_mirror != 0U) ? 3U : 2U; }
+static uint8_t Mission_FallbackD2(void) { return (s_run_mirror != 0U) ? 5U : 4U; }
+static uint8_t Mission_FallbackD3(void) { return (s_run_mirror != 0U) ? 7U : 6U; }
 static uint8_t         s_exit_node      = 9U;
 
 /* 视觉停车识别计时 */
@@ -933,7 +938,7 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
         case MISSION_T1_RECOG_D1:
         {
             Track_ClearCrossFlag();
-            if (Mission_StepRecog(1U, MISSION_FALLBACK_D1, &s_d1, now) != 0U)
+            if (Mission_StepRecog(1U, Mission_FallbackD1(), &s_d1, now) != 0U)
             {
                 MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
@@ -1584,7 +1589,7 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
         case MISSION_T2_RECOG_D2:
         {
             Track_ClearCrossFlag();
-            if (Mission_StepRecog(2U, MISSION_FALLBACK_D2, &s_d2, now) != 0U)
+            if (Mission_StepRecog(2U, Mission_FallbackD2(), &s_d2, now) != 0U)
             {
                 MPU6050_ResetYaw(0.0f);
                 Track_ResetState();
@@ -1899,7 +1904,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
         case MISSION_T3_RECOG_D3:
         {
             Track_ClearCrossFlag();
-            if (Mission_StepRecog(3U, MISSION_FALLBACK_D3, &s_d3, now) != 0U)
+            if (Mission_StepRecog(3U, Mission_FallbackD3(), &s_d3, now) != 0U)
             {
                 s_exit_node = Mission_GetRingForwardPlan(s_d3)->exit_node;
                 MPU6050_ResetYaw(0.0f);
@@ -2870,9 +2875,21 @@ void Mission_Init(void)
     Track_ResetState();
     PID_Reset();
 
-    s_d1        = MISSION_FALLBACK_D1;
-    s_d2        = MISSION_FALLBACK_D2;
-    s_d3        = MISSION_FALLBACK_D3;
+#if (CHAOX_ROUTE_MIRROR == 2U)
+    {
+        static uint8_t s_alt_run_cnt = 0U;
+        s_run_mirror = (s_alt_run_cnt & 1U);
+        s_alt_run_cnt++;
+    }
+#elif (CHAOX_ROUTE_MIRROR == 1U)
+    s_run_mirror = 1U;
+#else
+    s_run_mirror = 0U;
+#endif
+
+    s_d1        = Mission_FallbackD1();
+    s_d2        = Mission_FallbackD2();
+    s_d3        = Mission_FallbackD3();
     s_exit_node = Mission_GetRingForwardPlan(s_d3)->exit_node;
 
     now = HAL_GetTick();
@@ -2887,10 +2904,13 @@ void Mission_Init(void)
 #endif
 #if (MISSION_NO_VISION_MODE != 0U) && (MISSION_IMU_SMOKE_PRINT_UART != 0U)
     {
-        char buf[32];
+        char buf[48];
         int len = snprintf(buf, sizeof(buf),
-                           "[MIS] INIT imu=%u\r\n",
-                           (unsigned int)Motion_IsImuOnline());
+                           "[MIS] INIT imu=%u route=%u%u%u\r\n",
+                           (unsigned int)Motion_IsImuOnline(),
+                           (unsigned int)s_d1,
+                           (unsigned int)s_d2,
+                           (unsigned int)s_d3);
         Mission_UartSend(buf, len, sizeof(buf));
     }
 #endif
