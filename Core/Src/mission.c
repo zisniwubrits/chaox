@@ -84,8 +84,6 @@ static uint32_t        s_recog_retry_tick = 0U;
 static float           s_target_yaw          = 0.0f;
 static float           s_t2_branch_out_yaw   = 0.0f;
 static float           s_t2_branch_back_yaw  = 0.0f;
-static float           s_t2_turn_main_start_yaw = 0.0f;
-static uint8_t         s_t2_turn_main_latched   = 0U;
 static float           s_arc_start_yaw       = 0.0f;
 static float           s_state_start_dist_cm = 0.0f;
 static float           s_ret_sub_dist_cm     = 0.0f;
@@ -299,10 +297,6 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
         next_state == MISSION_T5_TURN_RETURN_ARC ||
         next_state == MISSION_T5_TURN_MAIN_180)
     {
-        if (next_state == MISSION_T2_TURN_MAIN)
-        {
-            s_t2_turn_main_latched = 0U;
-        }
         /* 转向前的短刹停不占用自转超时窗口。 */
         Motion_ResetTurn(now + MISSION_T1_GAP_BRAKE_MS);
     }
@@ -1809,8 +1803,6 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
         case MISSION_T2_TURN_MAIN:
         {
-            float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
-            float turned_deg;
             uint8_t line_stop;
 
             Track_ClearCrossFlag();
@@ -1819,15 +1811,8 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
                 Motion_StopAll();
                 break;
             }
-            if (s_t2_turn_main_latched == 0U)
-            {
-                s_t2_turn_main_start_yaw = Motion_GetYawWrapped();
-                s_target_yaw = Mission_Wrap180(s_t2_turn_main_start_yaw + 105.0f * dir);
-                s_t2_turn_main_latched = 1U;
-            }
-            turned_deg = dir * MPU6050_AngleDiff(Motion_GetYawWrapped(), s_t2_turn_main_start_yaw);
             line_stop = (elapsed >= MISSION_T2_TURN_MAIN_LINE_MIN_MS &&
-                         turned_deg >= MISSION_T2_TURN_MAIN_AVOID_DEG &&
+                         Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_T2_TURN_MAIN_LINE_WIN_DEG &&
                          Track_IsSensorBlackFiltered(2U) != 0U) ? 1U : 0U;
             if (line_stop != 0U || Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
