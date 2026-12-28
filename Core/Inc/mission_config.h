@@ -88,6 +88,8 @@ extern "C" {
 #define MISSION_STOP_AFTER_TASK2           0U      /* 1U = 专测任务二（转回主路 0° 并沿主路循迹 25 cm 后停车闪灯）；0U = 连续执行任务三～五 */
 #define MISSION_START_AT_TASK2             0U      /* 0U = 从任务一连续跑；1U = 直接放 2 号短横线前单测任务二 */
 #define MISSION_START_AT_T2_CROSS          0U      /* 1U = 直接放五边形十字路口前主线上起步，识别十字后左转跑五边形测试 */
+#define MISSION_START_AT_TASK3             0U      /* 1U = 直接放 M3 短横线后单测任务三（跳过 M3 识别，使用 MISSION_FALLBACK_D3） */
+#define MISSION_STOP_AFTER_TASK3           0U      /* 1U = 专测任务三（出环回到中轴 180° 前行一段后停车闪灯）；0U = 连续返程回起点 */
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
@@ -216,23 +218,50 @@ extern "C" {
 #define MISSION_PENT_LOOP_TIMEOUT_MS       40000U  /* 整圈时限（ms），超时停机 */
 #define MISSION_PENT_IMU_STALE_MS          600U    /* 五边形阶段 IMU 离线判故障门槛（ms），避免 I2C4 杜邦线短时抖动几十毫秒就误锁死 T2_PENT_FAULT */
 
-/* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R50 圆环弧 -> 100 cm 虚线斜线穿 O */
-#define MISSION_DIST_CROSS_TO_MARK3_CM     70.0f   /* 主路十字路口到 3 号短横线距离 */
-#define MISSION_DIST_MARK3_TO_RING_CM      20.0f   /* 3 号短横线到圆环入口距离 */
-#define MISSION_RING_RADIUS_CM             50.0f   /* 圆环半径 */
-#define MISSION_DIST_RING_ARC_45_CM        39.3f   /* 圆环 45° 弧长（R=50 cm） */
-#define MISSION_DIST_RING_ARC_135_CM       117.8f  /* 圆环 135° 弧长（R=50 cm） */
-#define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* R50 圆环距目标转角 ≤20° 时提前降速 */
-#define MISSION_ARC_YAW_TOL_DEG            6.0f    /* 圆环累计转角提前切换容差（deg） */
-#define MISSION_DIST_RING_DIAG_CM          100.0f  /* 过中心区 O 的虚线斜线直径长度 */
+/* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R44.1 圆环弧 -> 过 O 斜线 -> 返程出环（新赛道实测尺寸） */
+#define MISSION_DIST_CROSS_TO_MARK3_CM     99.9f   /* 主路十字路口到 3 号短横线距离（新赛道实测） */
+#define MISSION_DIST_MARK3_TO_RING_CM      21.0f   /* 3 号短横线到圆环入口距离（新赛道实测） */
+#define MISSION_T3_ENTRY_PAUSE_MS          350U    /* 圆环入口检测到后先刹停停稳时长（ms，同任务二十字路口） */
+#define MISSION_T3_ENTRY_ALIGN_CM          4.0f    /* 圆环入口停稳后再微前移对齐轴心距离（cm） */
+#define MISSION_T3_ENTRY_TURN_DEG          85.0f   /* 入环兜底目标角（deg，d3=6/8 为 +85°，d3=7/9 为 -85°） */
+#define MISSION_T3_RETURN_TURN_DEG         129.0f  /* 对侧出口从圆内转入返程圆弧的兜底转角（deg，112°+17°） */
+#define MISSION_T3_ENTRY_CATCH_MIN_YAW_DEG 35.0f   /* 入环转角达到 ±35° 后开启中路 S2 见黑即停 */
+#define MISSION_T3_ENTRY_CATCH_HITS        1U      /* 转角窗内中路 S2 一见黑即停（1 帧确认） */
+#define MISSION_T3_ARC_NODE_MIN_CM         6.0f    /* 45° 弧段开启 6/7 号点交叉口检测的最小门控距离（cm） */
+#define MISSION_T3_NODE_ALIGN_CM           7.5f    /* 圆弧检测到 6/7/8/9 交叉口后沿弧微前移对齐轮轴距离（cm） */
+#define MISSION_T5_EXIT_ALIGN_CM           6.0f    /* 返程圆弧检测到圆环入口中轴分支后沿弧微前移对齐轮轴距离（cm） */
+#define MISSION_T5_EXIT_TURN_EXTRA_DEG     20.0f   /* 出圆转回中轴 180° 的额外兜底扫线行程（deg），避免提前截停在 S2 见黑前 */
+#define MISSION_T4_DIAG_CATCH_MIN_TURN_DEG 42.0f   /* T4_TURN_DIAG 相对起始角转过 42° 避开圆弧后开启 S2 见黑即停 */
+#define MISSION_RING_RADIUS_CM             44.1f   /* 圆环半径（新赛道实测 D=88.2 cm） */
+#define MISSION_DIST_RING_ARC_45_CM        34.6f   /* 圆环 45° 弧长（R=44.1 cm） */
+#define MISSION_DIST_RING_ARC_135_CM       103.9f  /* 圆环 135° 弧长（R=44.1 cm） */
+#define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* 圆环距目标转角 ≤20° 时提前降速 */
+#define MISSION_ARC_YAW_TOL_DEG            2.0f    /* 圆环累计转角提前切换容差（deg） */
+#define MISSION_DIST_RING_DIAG_CM          88.2f   /* 过中心区 O 的斜线直径长度（新赛道实测） */
+#define MISSION_T3_TRACK_KP                1.6f    /* 任务三有窄线时的灰度纠偏增益（cm/s per error） */
+#define MISSION_T3_TRACK_MAX_CMS           7.5f    /* 任务三有窄线时的灰度纠偏上限（cm/s） */
+#define MISSION_T3_ARC_YAW_BAND_DEG        10.0f   /* 圆弧段见窄线时的 IMU 航向死区（deg），避免 IMU 与灰度抢控制权 */
+#define MISSION_T3_ARC_FF_CMS              2.6f    /* 圆环弧段曲率差速前馈（cm/s），抵消圆弧自身曲率避免航向滞后甩出圆外 */
+#define MISSION_T3_ARC_SPEED_CMS           10.5f   /* 圆弧慢速巡航，确保 S2 稳咬黑线 */
+#define MISSION_T3_ARC_TRACK_KP            1.8f    /* 高权重灰度纠偏，S3/S4 压黑时立刻把 S2 拉回黑线 */
+#define MISSION_T3_ARC_RECOVER_OUTER_CMS   13.5f   /* 圆弧全白丢线时外轮速度（cm/s），内轮刹停 0 强拉回线 */
+#define MISSION_T3_LOST_SEARCH_CMS         4.0f    /* 任务三全白时按循迹历史方向找线的差速偏置（cm/s） */
+#define MISSION_T3_LOST_MAX_YAW_DEG        18.0f   /* 任务三全白历史找线允许偏离理论航向的最大角度（deg） */
+#define MISSION_T3_EXIT_MAIN_CM            25.0f   /* 任务三单测模式回到中轴 180° 后直行出来一段再停稳的距离（cm） */
 
-/* 任务 5：自主最短返程 -> 固定分支过空白区 -> 1 号起点停稳提示 */
+/* 任务 5：中轴一条龙返程（新赛道实测：圆环入口->U_Join 216.8 cm -> 空白段 89.5 cm -> Gap->M1 15.5 cm -> M1->Start 41.4 cm） */
 #define MISSION_RETURN_SIDE                2U      /* 返程固定走的分路侧：2 = 上方 2 号（默认），3 = 下方 3 号 */
 #define MISSION_DIST_RETURN_MAIN_CM        90.0f   /* 圆环入口返程到第二处十字路口主路长度 */
 #define MISSION_DIST_PASS_CROSS_CM         16.0f   /* 返程锁航向直穿第二处十字路口距离 */
 #define MISSION_DIST_RETURN_TO_GAP_MIN_CM  95.0f   /* 过十字路口后到 2/3 断线端的最小门控距离 */
 #define MISSION_DIST_RETURN_TO_GAP_MAX_CM  165.0f  /* 过十字路口后到 2/3 断线端的最大保护距离 */
 #define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
+#define MISSION_T5_RET_TRACK_KP            1.4f    /* 返程直道窄线纯灰度循迹增益（cm/s per error） */
+#define MISSION_T5_RET_TRACK_MAX_CMS       7.5f    /* 返程直道灰度差速上限（cm/s） */
+#define MISSION_T5_RET_REF_ALPHA           0.05f   /* 居中走稳时返程中轴基准航向低通更新系数（10 ms/步） */
+#define MISSION_T5_RET_REF_MAX_GZ_DPS      12.0f   /* 允许更新返程中轴基准航向的最大角速度（deg/s） */
+#define MISSION_T5_RET_GAP_WHITE_MS        1200U   /* 中轴实线连续全白 >=1200 ms 确认进入大空白段（过滤短白，无距离硬编码） */
+#define MISSION_T5_RET_END_WHITE_MS        300U    /* 过 M1 重见窄线后连续全白 300 ms 确认到达 1 号起点尽头停稳 */
 
 /* 通用特征检测滤波与转弯圆心对齐参数 */
 #define MISSION_CROSS_BLACK_MIN_CNT        3U      /* 短横线/十字路口瞬时判定阈值（5 路中至少 3 路压黑持续 2 ms） */

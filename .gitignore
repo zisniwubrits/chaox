@@ -24,6 +24,8 @@ mx.scratch
 
 # ---- Python 虚拟环境（工具链，可重建）----
 .venv/
+__pycache__/
+*.pyc
 
 # ---- 编辑器 / 系统 ----
 # .vscode/ 里的 launch.json 与 settings.json 是 VS Code 扩展工作流的一部分，需要入库
