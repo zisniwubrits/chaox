@@ -188,6 +188,7 @@ extern "C" {
 #define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 20.0f  /* 十字路口转进支线距目标角 ±20° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_BRANCH_MIN_MS       150U   /* 十字路口转进支线见线提前停转的最小驻留时长（ms），防刚起步在主路上误触发 */
 #define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  25.0f   /* 支线回主路转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_MAIN_AVOID_DEG     38.0f   /* 回中轴原地转弯避开支线的安全避让角（deg），过窗后 S2 见黑即停 */
 #define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */
 
 /* 五边形全圈连续循迹（沿用 59c7dba 实车验证参数，仅优化末边出圈与出支线）。 */
