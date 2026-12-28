@@ -129,7 +129,9 @@ extern "C" {
 /* 任务一地图主导模式：水平段按里程入弧，R30 灰度循迹，按转角或 T 字口出弧。 */
 #define MISSION_MAP_GUIDED_T1              1U      /* 1U = 启用地图主导任务一 */
 #if (MISSION_MAP_GUIDED_T1 != 0U)
-#define MISSION_T1_ALIGN0_TIMEOUT_MS       950U    /* T1_ALIGN_0（45° 回正）独立短超时防过转兜底（ms，正常 650~720 ms 完成） */
+#define MISSION_T1_ALIGN0_TIMEOUT_MS       800U    /* T1_ALIGN_0（45° 回正）独立短超时防过转兜底（ms，正常 650~720 ms 完成） */
+#define MISSION_T1_ALIGN0_REV_GLITCH_DEG   10.0f   /* T1_ALIGN_0 回正中 |yaw| 较历史最优值反向增大超此阈值判定为 IMU 假角速度毛刺（deg） */
+#define MISSION_T1_ALIGN0_FALLBACK_MS      680U    /* T1_ALIGN_0 检测到反向毛刺后按正常 45° 转向耗时提前停转并归零航向（ms） */
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
 #define MISSION_T1_ARC_FF_DIFF_CMS         2.4f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
@@ -165,6 +167,11 @@ extern "C" {
 #define MISSION_T1_MERGE_SEEK_CMS          11.0f   /* 斜切找主线的慢速前进速度（cm/s） */
 #define MISSION_T1_MERGE_SEEK_MAX_CM       18.0f   /* 斜切找主线最大保护里程（cm） */
 #define MISSION_T1_MERGE_HIT_HITS          2U      /* 中间三路 S1/S2/S3 连续见黑确认撞上主线的帧数（ms） */
+#define MISSION_T1_MERGE_PIVOT_SPEED_CMS   10.0f   /* 撞线后轴心前移对齐主线的低速直行速度（cm/s） */
+#define MISSION_T1_MERGE_PIVOT_ADVANCE_CM  2.0f    /* 撞线后沿斜切角前移对齐后轮轴心的编码器读数里程（cm） */
+#define MISSION_T1_MERGE_ALIGN_LINE_MIN_MS 120U    /* 轴心对齐后回正 0° 允许 S2 见黑停转的最小实际转动时长（ms） */
+#define MISSION_T1_MERGE_ALIGN_LINE_WIN_DEG 14.0f  /* 回正 0° 允许 S2 见黑提前停转的航向窗口（deg） */
+#define MISSION_T1_MERGE_ALIGN_TIMEOUT_MS  1000U   /* 回正 0° 单相最大转动超时兜底（ms） */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 3.5f   /* 斜切撞线汇入主路后到 2 号短横线最小门控距离（过滤斜压主线误判） */
