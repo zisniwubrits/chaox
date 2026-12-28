@@ -11,6 +11,9 @@
     电机模式（可与上面构建/烧录命令组合；默认 --no-motor，安全）:
     python flash.py --motor                 # 正常输出电机（CHAOX_MOTOR_DISABLE=0）——车轮会转，注意安全
     python flash.py --no-motor              # 电机禁转测试版（CHAOX_MOTOR_DISABLE=1，默认）
+    路线镜像（可与上面构建/烧录命令组合；默认 --no-mirror）:
+    python flash.py --mirror                # 镜像路线（CHAOX_ROUTE_MIRROR=1：d1=3, d2=5, d3=7, 返程 3 号侧）
+    python flash.py --no-mirror             # 默认路线（CHAOX_ROUTE_MIRROR=0：d1=2, d2=4, d3=6, 返程 2 号侧，默认）
 
 说明:
   * 只用 Python 标准库（tkinter / subprocess / pathlib / shutil / glob / os / sys / threading / queue / time / json）。
@@ -67,9 +70,13 @@ MOTOR_CACHE = BUILD_PATH / "CMakeCache.txt"
 MOTOR_COMPILE_DB = BUILD_PATH / "compile_commands.json"
 MOTOR_BUILD_NINJA = BUILD_PATH / "build.ninja"
 MOTOR_OBJ = BUILD_PATH / "CMakeFiles" / "chaox.dir" / "Core" / "Src" / "motor.c.obj"
+MISSION_OBJ = BUILD_PATH / "CMakeFiles" / "chaox.dir" / "Core" / "Src" / "mission.c.obj"
 MOTOR_ON_LABEL = "正常输出电机"
 MOTOR_OFF_LABEL = "电机禁转（测试版）"
 MOTOR_UNKNOWN_LABEL = "未知（未找到编译记录）"
+MIRROR_OFF_LABEL = "默认路线（2/4/6）"
+MIRROR_ON_LABEL = "镜像路线（3/5/7）"
+MIRROR_UNKNOWN_LABEL = "未知（未找到编译记录）"
 PROBE_MISSING_MARKER = "unable to find a matching cmsis-dap device"
 TAIL_LINES = 30
 
@@ -78,7 +85,7 @@ chaox 构建 / 烧录工具（tkinter GUI + 命令行）
 
 用法:
   python flash.py                         打开 GUI（默认）：「编译+烧录」「仅烧录」「仅编译」「探测连接」按钮，
-                                          复选框「启动马达」（默认不勾选 = 电机禁转测试版）
+                                          复选框「启动马达」（默认不勾选 = 电机禁转测试版）、「镜像路线（3/5/7）」
   python flash.py --build-only            命令行：只配置并编译，不烧录
   python flash.py --no-build              命令行：不构建，直接用 OpenOCD 烧录现有 build/Debug/chaox.elf
   python flash.py --probe                 命令行：只探测探针/目标连接（OpenOCD init + shutdown，不擦不写）
@@ -87,6 +94,10 @@ chaox 构建 / 烧录工具（tkinter GUI + 命令行）
 电机模式选项（可与上面构建/烧录命令组合；默认 --no-motor，安全）:
   --motor       勾选「启动马达」= 正常输出电机（CHAOX_MOTOR_DISABLE=0）——烧录后车轮会转，先架高车轮！
   --no-motor    取消勾选（默认）= 电机禁转测试版（CHAOX_MOTOR_DISABLE=1），电机输出函数只做 Motor_Stop
+
+路线镜像选项（可与上面构建/烧录命令组合；默认 --no-mirror）:
+  --mirror      勾选「镜像路线（3/5/7）」= 镜像路线（CHAOX_ROUTE_MIRROR=1：d1=3, d2=5, d3=7, 返程 3 号侧）
+  --no-mirror   取消勾选（默认）= 默认路线（CHAOX_ROUTE_MIRROR=0：d1=2, d2=4, d3=6, 返程 2 号侧）
   说明: 宏由根 CMakeLists.txt 的 cache 变量 CHAOX_MOTOR_DISABLE 注入 Core/Src/motor.c（#ifndef 兜底 1）。
         flash.py 每次构建前执行 cmake -S <repo> -B build/Debug -DCHAOX_MOTOR_DISABLE=<0|1>
         （build/Debug 尚未配置时用 cmake --preset Debug -D...），再 cmake --build build/Debug；
@@ -124,6 +135,7 @@ chaox 构建 / 烧录工具（tkinter GUI + 命令行）
   .\\.venv\\Scripts\\python.exe flash.py                          # 打开 GUI
   .\\.venv\\Scripts\\python.exe flash.py --build-only             # 编译（默认：电机禁转测试版）
   .\\.venv\\Scripts\\python.exe flash.py --build-only --motor     # 编译正常输出电机版
+  .\\.venv\\Scripts\\python.exe flash.py --build-only --motor --mirror # 编译正常输出电机 + 镜像路线（3/5/7）
   .\\.venv\\Scripts\\python.exe flash.py --build-only --no-motor  # 编译电机禁转测试版
   .\\.venv\\Scripts\\python.exe flash.py --no-build               # 只烧录现有固件（报告其电机模式）
   .\\.venv\\Scripts\\python.exe flash.py --probe                  # 探测探针/目标连接
@@ -179,9 +191,18 @@ def motor_state_label(state):
     return MOTOR_UNKNOWN_LABEL
 
 
-def _flag_value(text):
-    """从命令行文本里取 -DCHAOX_MOTOR_DISABLE=<0|1> 的值；找不到返回 None。"""
-    key = "CHAOX_MOTOR_DISABLE="
+def mirror_state_label(state):
+    """state: 0 = 默认路线（2/4/6）；1 = 镜像路线（3/5/7）；None = 未知。"""
+    if state == 0:
+        return MIRROR_OFF_LABEL
+    if state == 1:
+        return MIRROR_ON_LABEL
+    return MIRROR_UNKNOWN_LABEL
+
+
+def _flag_value(text, macro="CHAOX_MOTOR_DISABLE"):
+    """从命令行文本里取 -D<macro>=<0|1> 的值；找不到返回 None。"""
+    key = macro + "="
     idx = text.find(key)
     if idx < 0:
         return None
@@ -189,28 +210,29 @@ def _flag_value(text):
     return int(ch) if ch in ("0", "1") else None
 
 
-def _motor_state_from_compile_db():
-    """从 build/Debug/compile_commands.json 里 motor.c 的编译命令取 -DCHAOX_MOTOR_DISABLE。"""
+def _macro_state_from_compile_db(file_suffix, macro):
+    """从 build/Debug/compile_commands.json 里指定源文件的编译命令取 -D<macro>=<0|1>。"""
     try:
         if not MOTOR_COMPILE_DB.is_file():
             return None
         data = json.loads(MOTOR_COMPILE_DB.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return None
+    prefix = "-D%s=" % macro
     for entry in data if isinstance(data, list) else []:
         try:
             fname = str(entry.get("file", "")).replace("\\", "/").lower()
-            if not fname.endswith("/motor.c"):
+            if not fname.endswith(file_suffix):
                 continue
             cmd = entry.get("command")
             if isinstance(cmd, str):
-                state = _flag_value(cmd)
+                state = _flag_value(cmd, macro)
                 if state is not None:
                     return state
             args = entry.get("arguments")
             if isinstance(args, list):
                 for arg in args:
-                    if isinstance(arg, str) and arg.startswith("-DCHAOX_MOTOR_DISABLE="):
+                    if isinstance(arg, str) and arg.startswith(prefix):
                         val = arg.split("=", 1)[1]
                         if val in ("0", "1"):
                             return int(val)
@@ -219,23 +241,24 @@ def _motor_state_from_compile_db():
     return None
 
 
-def _motor_state_from_ninja():
-    """兜底：从 build/Debug/build.ninja 的编译规则里取 -DCHAOX_MOTOR_DISABLE。"""
+def _macro_state_from_ninja(macro):
+    """兜底：从 build/Debug/build.ninja 的编译规则里取 -D<macro>=<0|1>。"""
     try:
         if not MOTOR_BUILD_NINJA.is_file():
             return None
-        return _flag_value(MOTOR_BUILD_NINJA.read_text(encoding="utf-8", errors="replace"))
+        return _flag_value(MOTOR_BUILD_NINJA.read_text(encoding="utf-8", errors="replace"), macro)
     except Exception:
         return None
 
 
-def _motor_state_from_cache():
-    """兜底：从 build/Debug/CMakeCache.txt 的 cache 变量 CHAOX_MOTOR_DISABLE 取值。"""
+def _macro_state_from_cache(macro):
+    """兜底：从 build/Debug/CMakeCache.txt 的 cache 变量 <macro> 取值。"""
     try:
         if not MOTOR_CACHE.is_file():
             return None
+        key = macro + ":"
         for line in MOTOR_CACHE.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("CHAOX_MOTOR_DISABLE:"):
+            if line.startswith(key):
                 val = line.split("=", 1)[1].strip() if "=" in line else ""
                 if val in ("0", "1"):
                     return int(val)
@@ -249,13 +272,27 @@ def read_motor_state():
 
     优先级：compile_commands.json（motor.c 实际编译命令）→ build.ninja → CMakeCache.txt。
     """
-    state = _motor_state_from_compile_db()
+    state = _macro_state_from_compile_db("/motor.c", "CHAOX_MOTOR_DISABLE")
     if state is not None:
         return state
-    state = _motor_state_from_ninja()
+    state = _macro_state_from_ninja("CHAOX_MOTOR_DISABLE")
     if state is not None:
         return state
-    return _motor_state_from_cache()
+    return _macro_state_from_cache("CHAOX_MOTOR_DISABLE")
+
+
+def read_mirror_state():
+    """读取当前 build/Debug 配置的路线镜像开关：0 = 默认路线，1 = 镜像路线，None = 未知。
+
+    优先级：compile_commands.json（mission.c 实际编译命令）→ build.ninja → CMakeCache.txt。
+    """
+    state = _macro_state_from_compile_db("/mission.c", "CHAOX_ROUTE_MIRROR")
+    if state is not None:
+        return state
+    state = _macro_state_from_ninja("CHAOX_ROUTE_MIRROR")
+    if state is not None:
+        return state
+    return _macro_state_from_cache("CHAOX_ROUTE_MIRROR")
 
 
 # ---------------------------------------------------------------------------
@@ -452,14 +489,15 @@ def run_command(cmd, cwd, log_path, on_line, proc_box=None):
 # 构建 / 烧录核心（GUI 与命令行共用）
 # ---------------------------------------------------------------------------
 
-def _configure_build(cmake, motor_disable, on_line, proc_box):
-    """用 cmake 配置 build/Debug 并注入 -DCHAOX_MOTOR_DISABLE=<motor_disable>。返回退出码。"""
-    flag = "-DCHAOX_MOTOR_DISABLE=%d" % motor_disable
+def _configure_build(cmake, motor_disable, route_mirror, on_line, proc_box):
+    """用 cmake 配置 build/Debug 并注入 CHAOX_MOTOR_DISABLE 与 CHAOX_ROUTE_MIRROR。返回退出码。"""
+    motor_flag = "-DCHAOX_MOTOR_DISABLE=%d" % motor_disable
+    mirror_flag = "-DCHAOX_ROUTE_MIRROR=%d" % route_mirror
     if MOTOR_CACHE.is_file():
-        cmd = [cmake, "-S", str(ROOT), "-B", str(BUILD_PATH), flag]
+        cmd = [cmake, "-S", str(ROOT), "-B", str(BUILD_PATH), motor_flag, mirror_flag]
         note = ""
     else:
-        cmd = [cmake, "--preset", "Debug", flag]
+        cmd = [cmake, "--preset", "Debug", motor_flag, mirror_flag]
         note = "（build/Debug 尚未配置，使用预设 Debug）"
     on_line("")
     on_line("=== [1/3 配置] %s%s ===" % (" ".join(_display_arg(c) for c in cmd), note))
@@ -473,12 +511,14 @@ def _configure_build(cmake, motor_disable, on_line, proc_box):
     return 0
 
 
-def build_elf(on_line, proc_box=None, motor_enable=False):
-    """配置（注入 CHAOX_MOTOR_DISABLE）并执行 `cmake --build build/Debug`。
+def build_elf(on_line, proc_box=None, motor_enable=False, route_mirror=False):
+    """配置（注入 CHAOX_MOTOR_DISABLE、CHAOX_ROUTE_MIRROR）并执行 `cmake --build build/Debug`。
 
     motor_enable: False（默认，安全）= 电机禁转测试版，CHAOX_MOTOR_DISABLE=1；
                   True = 正常输出电机，CHAOX_MOTOR_DISABLE=0。
-    返回退出码（0 = 成功、产物存在、编译定义核对一致；切换模式时还要求 motor.c 确实重编）。
+    route_mirror: False（默认）= 默认路线（2/4/6），CHAOX_ROUTE_MIRROR=0；
+                  True = 镜像路线（3/5/7），CHAOX_ROUTE_MIRROR=1。
+    返回退出码（0 = 成功、产物存在、编译定义核对一致；切换模式时还要求对应 .obj 确实重编）。
     """
     cmake = find_cmake()
     if not cmake:
@@ -488,24 +528,34 @@ def build_elf(on_line, proc_box=None, motor_enable=False):
 
     desired = 0 if motor_enable else 1
     desired_label = motor_state_label(desired)
+    desired_mirror = 1 if route_mirror else 0
+    desired_mirror_label = mirror_state_label(desired_mirror)
     prev_state = read_motor_state()
+    prev_mirror = read_mirror_state()
     try:
         obj_mtime_before = MOTOR_OBJ.stat().st_mtime_ns if MOTOR_OBJ.is_file() else None
     except OSError:
         obj_mtime_before = None
+    try:
+        mission_mtime_before = MISSION_OBJ.stat().st_mtime_ns if MISSION_OBJ.is_file() else None
+    except OSError:
+        mission_mtime_before = None
 
     on_line("")
-    on_line("=== 电机模式: %s（CHAOX_MOTOR_DISABLE=%d） ===" % (desired_label, desired))
+    on_line("=== 电机模式: %s（CHAOX_MOTOR_DISABLE=%d） | 路线模式: %s（CHAOX_ROUTE_MIRROR=%d） ==="
+            % (desired_label, desired, desired_mirror_label, desired_mirror))
     if desired == 0:
         on_line("[注意] 已选择「启动马达」= 正常输出电机：烧录后车轮会按控制逻辑转动，请先架高车轮 / 确认安全！")
     else:
         on_line("[电机] 电机禁转测试版：左右电机输出函数只做 Motor_Stop（安全，默认）。")
+    if desired_mirror == 1:
+        on_line("[路线] 已选择「镜像路线」：无视觉默认数字切换为 d1=3, d2=5, d3=7（返程 3 号侧）。")
 
-    rc = _configure_build(cmake, desired, on_line, proc_box)
+    rc = _configure_build(cmake, desired, desired_mirror, on_line, proc_box)
     if rc != 0:
         return rc
 
-    # 核对 motor.c 的编译命令行里确实带上了注入的宏
+    # 核对 motor.c / mission.c 的编译命令行里确实带上了注入的宏
     configured = read_motor_state()
     if configured != desired:
         on_line("")
@@ -513,8 +563,15 @@ def build_elf(on_line, proc_box=None, motor_enable=False):
                 % (_rel(MOTOR_COMPILE_DB), desired, "未知" if configured is None else configured))
         on_line("        请检查 CMakeLists.txt 的 target_compile_definitions 与 build/Debug 构建目录。")
         return 1
-    on_line("[配置] 已核对 %s：motor.c 带 -DCHAOX_MOTOR_DISABLE=%d（%s）"
-            % (_rel(MOTOR_COMPILE_DB), desired, desired_label))
+    configured_mirror = read_mirror_state()
+    if configured_mirror != desired_mirror:
+        on_line("")
+        on_line("[错误] CMake 配置已完成，但 %s 里 mission.c 的编译定义不是 -DCHAOX_ROUTE_MIRROR=%d（读到: %s）。"
+                % (_rel(MOTOR_COMPILE_DB), desired_mirror, "未知" if configured_mirror is None else configured_mirror))
+        on_line("        请检查 CMakeLists.txt 的 target_compile_definitions 与 build/Debug 构建目录。")
+        return 1
+    on_line("[配置] 已核对 %s：motor.c 带 -DCHAOX_MOTOR_DISABLE=%d（%s），mission.c 带 -DCHAOX_ROUTE_MIRROR=%d（%s）"
+            % (_rel(MOTOR_COMPILE_DB), desired, desired_label, desired_mirror, desired_mirror_label))
 
     on_line("=== [2/3 构建] cmake --build %s ===" % BUILD_DIR)
     rc, lines = run_command([cmake, "--build", BUILD_DIR], ROOT, BUILD_LOG, on_line, proc_box)
@@ -533,38 +590,60 @@ def build_elf(on_line, proc_box=None, motor_enable=False):
         on_line("[错误] 构建命令返回 0，但没有找到有效产物 %s。请检查构建配置。" % _rel(ELF))
         return 1
 
-    # 核对构建产物对应的宏状态，并确认「切换模式」时 motor.c 确实重编了
+    # 核对构建产物对应的宏状态，并确认「切换模式」时对应 .obj 确实重编了
     final_state = read_motor_state()
     if final_state != desired:
         on_line("[错误] 构建后核对失败：期望 CHAOX_MOTOR_DISABLE=%d，实际编译记录为 %s。"
                 % (desired, "未知" if final_state is None else final_state))
         return 1
+    final_mirror = read_mirror_state()
+    if final_mirror != desired_mirror:
+        on_line("[错误] 构建后核对失败：期望 CHAOX_ROUTE_MIRROR=%d，实际编译记录为 %s。"
+                % (desired_mirror, "未知" if final_mirror is None else final_mirror))
+        return 1
     try:
         obj_mtime_after = MOTOR_OBJ.stat().st_mtime_ns if MOTOR_OBJ.is_file() else None
     except OSError:
         obj_mtime_after = None
+    try:
+        mission_mtime_after = MISSION_OBJ.stat().st_mtime_ns if MISSION_OBJ.is_file() else None
+    except OSError:
+        mission_mtime_after = None
     rebuilt = obj_mtime_after is not None and (obj_mtime_before is None or obj_mtime_after > obj_mtime_before)
-    on_line("=== [3/3 核对] motor.c 编译定义: CHAOX_MOTOR_DISABLE=%d（%s） ===" % (desired, desired_label))
+    mission_rebuilt = mission_mtime_after is not None and (
+        mission_mtime_before is None or mission_mtime_after > mission_mtime_before
+    )
+    on_line("=== [3/3 核对] CHAOX_MOTOR_DISABLE=%d（%s） | CHAOX_ROUTE_MIRROR=%d（%s） ==="
+            % (desired, desired_label, desired_mirror, desired_mirror_label))
     if prev_state is not None and prev_state != desired and not rebuilt:
         on_line("[错误] 电机模式已从 %s 切换到 %s，但 %s 的时间戳未更新，motor.c 可能没有重编；请检查 ninja / build.ninja。"
                 % (motor_state_label(prev_state), desired_label, _rel(MOTOR_OBJ)))
         return 1
-    if rebuilt:
-        on_line("[核对] motor.c 已重新编译（%s 时间戳已更新）。" % _rel(MOTOR_OBJ))
+    if prev_mirror is not None and prev_mirror != desired_mirror and not mission_rebuilt:
+        on_line("[错误] 路线模式已从 %s 切换到 %s，但 %s 的时间戳未更新，mission.c 可能没有重编；请检查 ninja / build.ninja。"
+                % (mirror_state_label(prev_mirror), desired_mirror_label, _rel(MISSION_OBJ)))
+        return 1
+    if rebuilt or mission_rebuilt:
+        rebuilt_list = []
+        if rebuilt:
+            rebuilt_list.append("motor.c")
+        if mission_rebuilt:
+            rebuilt_list.append("mission.c")
+        on_line("[核对] 已重新编译：%s。" % "、".join(rebuilt_list))
     else:
-        on_line("[核对] 编译定义与上次一致（%s），motor.c 无需重编。" % desired_label)
+        on_line("[核对] 编译定义与上次一致（%s / %s），无需重编。" % (desired_label, desired_mirror_label))
 
     on_line("")
-    on_line("[完成] 构建成功: %s (%d 字节)，固件电机模式：%s。日志: %s"
-            % (_rel(ELF), size, desired_label, _rel(BUILD_LOG)))
+    on_line("[完成] 构建成功: %s (%d 字节)，电机模式：%s，路线模式：%s。日志: %s"
+            % (_rel(ELF), size, desired_label, desired_mirror_label, _rel(BUILD_LOG)))
     return 0
 
 
-def flash_elf(on_line, proc_box=None, expected_motor=None):
+def flash_elf(on_line, proc_box=None, expected_motor=None, expected_mirror=None):
     """用 OpenOCD 烧录 build/Debug/chaox.elf。返回退出码（0 = 成功且看到两个成功标志）。
 
-    expected_motor: None = 不校验；0/1 = 要求当前 build/Debug 固件的电机模式与之一致
-                    （--no-build / 「仅烧录」时防止烧错模式；不一致或无法确认时直接报错、不烧录）。
+    expected_motor: None = 不校验；0/1 = 要求当前 build/Debug 固件的电机模式与之一致。
+    expected_mirror: None = 不校验；0/1 = 要求当前 build/Debug 固件的路线镜像模式与之一致。
     """
     try:
         size = ELF.stat().st_size if ELF.is_file() else 0
@@ -576,9 +655,11 @@ def flash_elf(on_line, proc_box=None, expected_motor=None):
         return 1
 
     state = read_motor_state()
+    mirror_state = read_mirror_state()
     on_line("")
-    on_line("=== [固件] 本次烧录的固件电机模式：%s（CHAOX_MOTOR_DISABLE=%s） ==="
-            % (motor_state_label(state), "未知" if state is None else state))
+    on_line("=== [固件] 电机模式：%s（CHAOX_MOTOR_DISABLE=%s） | 路线模式：%s（CHAOX_ROUTE_MIRROR=%s） ==="
+            % (motor_state_label(state), "未知" if state is None else state,
+               mirror_state_label(mirror_state), "未知" if mirror_state is None else mirror_state))
     if state == 0:
         on_line("[注意] 这是「正常输出电机」固件：烧录后车轮会转动，请先架高车轮 / 确认安全！")
     if expected_motor is not None and state != expected_motor:
@@ -587,6 +668,13 @@ def flash_elf(on_line, proc_box=None, expected_motor=None):
                 % (motor_state_label(expected_motor), actual))
         on_line("        请改用「编译+烧录」/「仅编译」，或命令行 --build-only %s 重新构建后再烧。"
                 % ("--motor" if expected_motor == 0 else "--no-motor"))
+        return 1
+    if expected_mirror is not None and mirror_state != expected_mirror:
+        actual_m = "未知（build/Debug 无编译记录）" if mirror_state is None else mirror_state_label(mirror_state)
+        on_line("[错误] 所选路线模式为「%s」，但当前 build/Debug 固件是「%s」；未重新编译，已取消烧录。"
+                % (mirror_state_label(expected_mirror), actual_m))
+        on_line("        请改用「编译+烧录」/「仅编译」，或命令行 --build-only %s 重新构建后再烧。"
+                % ("--mirror" if expected_mirror == 1 else "--no-mirror"))
         return 1
 
     openocd_exe, source, err = find_openocd()
@@ -601,8 +689,8 @@ def flash_elf(on_line, proc_box=None, expected_motor=None):
     cmd = build_openocd_cmd(openocd_exe, scripts_dir)
     on_line("")
     on_line("=== [烧录] OpenOCD（来源: %s）: %s ===" % (source, openocd_exe))
-    on_line("=== [烧录] scripts: %s | 固件: %s (%d 字节) | 电机模式: %s ==="
-            % (scripts_dir, _rel(ELF), size, motor_state_label(state)))
+    on_line("=== [烧录] scripts: %s | 固件: %s (%d 字节) | 电机: %s | 路线: %s ==="
+            % (scripts_dir, _rel(ELF), size, motor_state_label(state), mirror_state_label(mirror_state)))
     rc, lines = run_command(cmd, ROOT, FLASH_LOG, on_line, proc_box)
 
     text = "\n".join(lines)
@@ -610,8 +698,8 @@ def flash_elf(on_line, proc_box=None, expected_motor=None):
     has_verify = "Verified OK" in text
     if rc == 0 and has_program and has_verify:
         on_line("")
-        on_line("[完成] 烧录成功：Programming Finished + Verified OK（OpenOCD 退出码 0），已 reset run；固件电机模式：%s。"
-                % motor_state_label(state))
+        on_line("[完成] 烧录成功：Programming Finished + Verified OK（OpenOCD 退出码 0），已 reset run；电机：%s，路线：%s。"
+                % (motor_state_label(state), mirror_state_label(mirror_state)))
         on_line("日志: %s" % _rel(FLASH_LOG))
         return 0
 
@@ -865,6 +953,12 @@ def run_gui():
                 bar, text="启动马达（取消=电机禁转测试版）", variable=self.motor_var
             )
             self.chk_motor.pack(side="left", padx=(8, 0))
+            # 路线镜像选项：默认不勾选 = 默认路线（2/4/6）；勾选 = 镜像路线（3/5/7）
+            self.mirror_var = tk.BooleanVar(value=False)
+            self.chk_mirror = ttk.Checkbutton(
+                bar, text="镜像路线（3/5/7）", variable=self.mirror_var
+            )
+            self.chk_mirror.pack(side="left", padx=(10, 0))
 
             # 状态栏：辅助文字 #555，右侧「探针」状态与日志目录提示 #888。
             # 先按 side="bottom" 打包，保证窗口再矮也不会被日志区挤掉。
@@ -937,13 +1031,14 @@ def run_gui():
                         b.state(["disabled"])
                 except Exception:
                     pass
-            try:
-                if enabled:
-                    self.chk_motor.state(["!disabled"])
-                else:
-                    self.chk_motor.state(["disabled"])
-            except Exception:
-                pass
+            for chk in (self.chk_motor, self.chk_mirror):
+                try:
+                    if enabled:
+                        chk.state(["!disabled"])
+                    else:
+                        chk.state(["disabled"])
+                except Exception:
+                    pass
 
         # ---- 任务调度（后台线程 + 队列，UI 只在主线程更新）----
         def start_task(self, do_build, do_flash):
@@ -957,7 +1052,8 @@ def run_gui():
             else:
                 label = "仅烧录"
             motor_enable = bool(self.motor_var.get())
-            self._begin(label, ("task", do_build, do_flash, motor_enable))
+            route_mirror = bool(self.mirror_var.get())
+            self._begin(label, ("task", do_build, do_flash, motor_enable, route_mirror))
 
         def start_probe(self):
             if self.running:
@@ -977,11 +1073,18 @@ def run_gui():
             self.append_log("===== %s  开始：%s  (%s) =====" % (time.strftime("%H:%M:%S"), label, ROOT))
             if job[0] == "task":
                 motor_enable = job[3]
+                route_mirror = job[4]
                 self.append_log(
                     "[电机选项] 启动马达：%s → %s（CHAOX_MOTOR_DISABLE=%d）"
                     % ("勾选" if motor_enable else "未勾选（默认，安全）",
                        motor_state_label(0 if motor_enable else 1),
                        0 if motor_enable else 1)
+                )
+                self.append_log(
+                    "[路线选项] 镜像路线：%s → %s（CHAOX_ROUTE_MIRROR=%d）"
+                    % ("勾选" if route_mirror else "未勾选（默认）",
+                       mirror_state_label(1 if route_mirror else 0),
+                       1 if route_mirror else 0)
                 )
             t = threading.Thread(target=self._worker, args=(job,), name="chaox-worker", daemon=True)
             t.start()
@@ -996,13 +1099,24 @@ def run_gui():
                 if job[0] == "probe":
                     rc, extra = probe_connection(on_line, self.proc_box)
                 else:
-                    _, do_build, do_flash, motor_enable = job
+                    _, do_build, do_flash, motor_enable, route_mirror = job
                     desired = 0 if motor_enable else 1
+                    desired_mirror = 1 if route_mirror else 0
                     if do_build:
-                        rc = build_elf(on_line, self.proc_box, motor_enable=motor_enable)
+                        rc = build_elf(
+                            on_line,
+                            self.proc_box,
+                            motor_enable=motor_enable,
+                            route_mirror=route_mirror,
+                        )
                     if rc == 0 and do_flash:
-                        # 仅烧录时也按复选框意图校验现有固件电机模式，防止烧错
-                        rc = flash_elf(on_line, self.proc_box, expected_motor=desired)
+                        # 仅烧录时也按复选框意图校验现有固件电机与路线模式，防止烧错
+                        rc = flash_elf(
+                            on_line,
+                            self.proc_box,
+                            expected_motor=desired,
+                            expected_mirror=desired_mirror,
+                        )
             except Exception as exc:  # 线程内绝不静默丢失异常
                 on_line("[错误] 执行过程中出现未预期异常: %r" % (exc,))
                 rc = 1
@@ -1052,7 +1166,7 @@ def run_gui():
                     pass
                 return
 
-            _, do_build, do_flash, motor_enable = job
+            _, do_build, do_flash, motor_enable, route_mirror = job
             if do_build and do_flash:
                 label = "编译 + 烧录"
             elif do_build:
@@ -1060,8 +1174,11 @@ def run_gui():
             else:
                 label = "仅烧录"
             state = read_motor_state()
+            mirror_state = read_mirror_state()
             if rc == 0:
-                msg = "成功：%s 完成（退出码 0）；固件：%s。" % (label, motor_state_label(state))
+                msg = "成功：%s 完成（退出码 0）；固件：%s / %s。" % (
+                    label, motor_state_label(state), mirror_state_label(mirror_state)
+                )
                 self.status_var.set(msg)
                 self.append_log("===== %s  结束：%s =====" % (time.strftime("%H:%M:%S"), msg))
                 try:
@@ -1145,7 +1262,7 @@ def main(argv=None):
             _setup_console()
             print(HELP_TEXT)
             return 0
-        if a not in ("--no-build", "--build-only", "--motor", "--no-motor", "--probe"):
+        if a not in ("--no-build", "--build-only", "--motor", "--no-motor", "--mirror", "--no-mirror", "--probe"):
             _setup_console()
             sys.stderr.write("未知参数: %s\n\n%s" % (a, HELP_TEXT))
             return 2
@@ -1154,6 +1271,8 @@ def main(argv=None):
     saw_build_only = "--build-only" in args
     saw_motor = "--motor" in args
     saw_no_motor = "--no-motor" in args
+    saw_mirror = "--mirror" in args
+    saw_no_mirror = "--no-mirror" in args
     saw_probe = "--probe" in args
 
     _setup_console()
@@ -1163,8 +1282,11 @@ def main(argv=None):
     if saw_motor and saw_no_motor:
         sys.stderr.write("[错误] --motor 与 --no-motor 不能同时使用（二者互相矛盾）。\n")
         return 2
-    if saw_probe and (saw_no_build or saw_build_only or saw_motor or saw_no_motor):
-        sys.stderr.write("[错误] --probe 只用于探测连接，不能与 --build-only / --no-build / --motor / --no-motor 同用。\n")
+    if saw_mirror and saw_no_mirror:
+        sys.stderr.write("[错误] --mirror 与 --no-mirror 不能同时使用（二者互相矛盾）。\n")
+        return 2
+    if saw_probe and (saw_no_build or saw_build_only or saw_motor or saw_no_motor or saw_mirror or saw_no_mirror):
+        sys.stderr.write("[错误] --probe 只用于探测连接，不能与构建/烧录/模式参数同用。\n")
         return 2
 
     if not args:
@@ -1185,33 +1307,38 @@ def main(argv=None):
     do_build = not saw_no_build
     do_flash = not saw_build_only
     motor_enable = saw_motor  # 默认 --no-motor（不勾选，安全）
+    route_mirror = saw_mirror  # 默认 --no-mirror（默认路线 2/4/6）
     print("chaox 构建/烧录工具（命令行）  仓库: %s" % ROOT, flush=True)
 
     rc = 0
     if do_build:
-        rc = build_elf(_print_line, motor_enable=motor_enable)
+        rc = build_elf(_print_line, motor_enable=motor_enable, route_mirror=route_mirror)
         if rc != 0:
             print("\n[失败] 构建未通过，已停止（不烧录）。退出码 %d" % rc, flush=True)
             return rc
     if do_flash:
-        # 显式给了 --motor/--no-motor，或刚刚构建过：校验现有固件与期望模式一致；纯 --no-build 未指定则只报告实际模式
+        # 显式给了模式参数，或刚刚构建过：校验现有固件与期望模式一致；纯 --no-build 未指定则只报告实际模式
         expected = (0 if motor_enable else 1) if (saw_motor or saw_no_motor or do_build) else None
-        rc = flash_elf(_print_line, expected_motor=expected)
+        expected_mirror = (1 if route_mirror else 0) if (saw_mirror or saw_no_mirror or do_build) else None
+        rc = flash_elf(_print_line, expected_motor=expected, expected_mirror=expected_mirror)
         if rc != 0:
             print("\n[失败] 烧录未通过。退出码 %d" % rc, flush=True)
             return rc
 
     state = read_motor_state()
+    mirror_state = read_mirror_state()
     want = 0 if motor_enable else 1
+    want_mirror = 1 if route_mirror else 0
     if do_build and do_flash:
-        print("\n[成功] 构建 + 烧录全部完成。固件电机模式：%s（CHAOX_MOTOR_DISABLE=%d）。"
-              % (motor_state_label(state), want), flush=True)
+        print("\n[成功] 构建 + 烧录全部完成。电机：%s（CHAOX_MOTOR_DISABLE=%d） | 路线：%s（CHAOX_ROUTE_MIRROR=%d）。"
+              % (motor_state_label(state), want, mirror_state_label(mirror_state), want_mirror), flush=True)
     elif do_build:
-        print("\n[成功] 仅构建完成（未烧录）。固件电机模式：%s（CHAOX_MOTOR_DISABLE=%d）。"
-              % (motor_state_label(state), want), flush=True)
+        print("\n[成功] 仅构建完成（未烧录）。电机：%s（CHAOX_MOTOR_DISABLE=%d） | 路线：%s（CHAOX_ROUTE_MIRROR=%d）。"
+              % (motor_state_label(state), want, mirror_state_label(mirror_state), want_mirror), flush=True)
     else:
-        print("\n[成功] 仅烧录完成。固件电机模式：%s（CHAOX_MOTOR_DISABLE=%s）。"
-              % (motor_state_label(state), "未知" if state is None else state), flush=True)
+        print("\n[成功] 仅烧录完成。电机：%s（CHAOX_MOTOR_DISABLE=%s） | 路线：%s（CHAOX_ROUTE_MIRROR=%s）。"
+              % (motor_state_label(state), "未知" if state is None else state,
+                 mirror_state_label(mirror_state), "未知" if mirror_state is None else mirror_state), flush=True)
     return 0
 
 

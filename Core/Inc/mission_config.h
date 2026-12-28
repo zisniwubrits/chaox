@@ -93,10 +93,20 @@ extern "C" {
 #define MISSION_RECOG_TIMEOUT_MS           2500U   /* 单次停车识别超时时间（ms） */
 #define MISSION_RECOG_RETRY_MS             300U    /* 识别请求帧重发周期（ms） */
 
+#ifndef CHAOX_ROUTE_MIRROR
+#define CHAOX_ROUTE_MIRROR                 0U      /* 0U = 默认路线（d1=2,d2=4,d3=6）；1U = 镜像路线（d1=3,d2=5,d3=7） */
+#endif
+
 /* 调试/超时兜底默认数字（视觉离线或超时时启用，防止赛中永久停滞） */
+#if (CHAOX_ROUTE_MIRROR != 0U)
+#define MISSION_FALLBACK_D1                3U      /* 阶段 1 镜像默认数字（合法集合 {2, 3}） */
+#define MISSION_FALLBACK_D2                5U      /* 阶段 2 镜像默认数字（合法集合 {4, 5}） */
+#define MISSION_FALLBACK_D3                7U      /* 阶段 3 镜像默认数字（合法集合 {6, 7, 8, 9}） */
+#else
 #define MISSION_FALLBACK_D1                2U      /* 阶段 1 默认数字（合法集合 {2, 3}） */
 #define MISSION_FALLBACK_D2                4U      /* 阶段 2 默认数字（合法集合 {4, 5}） */
 #define MISSION_FALLBACK_D3                6U      /* 阶段 3 默认数字（合法集合 {6, 7, 8, 9}） */
+#endif
 
 /* ======================== 4. 场地几何尺寸宏（单位 cm） ======================== */
 /* 任务 1：起点 -> 1 号短横线 -> 断线端 -> 45° 空白区 -> 2/3 水平段 + R30 圆弧汇回主路 */
@@ -253,7 +263,11 @@ extern "C" {
 #define MISSION_T3_EXIT_MAIN_CM            25.0f   /* 任务三单测模式回到中轴 180° 后直行出来一段再停稳的距离（cm） */
 
 /* 任务 5：中轴一条龙返程（新赛道实测：圆环入口->U_Join 216.8 cm -> 空白段 89.5 cm -> Gap->M1 15.5 cm -> M1->Start 41.4 cm） */
+#if (CHAOX_ROUTE_MIRROR != 0U)
+#define MISSION_RETURN_SIDE                3U      /* 返程固定走的分路侧：镜像模式走下方 3 号 */
+#else
 #define MISSION_RETURN_SIDE                2U      /* 返程固定走的分路侧：2 = 上方 2 号（默认），3 = 下方 3 号 */
+#endif
 #define MISSION_DIST_RETURN_MAIN_CM        90.0f   /* 圆环入口返程到第二处十字路口主路长度 */
 #define MISSION_DIST_PASS_CROSS_CM         16.0f   /* 返程锁航向直穿第二处十字路口距离 */
 #define MISSION_DIST_RETURN_TO_GAP_MIN_CM  95.0f   /* 过十字路口后到 2/3 断线端的最小门控距离 */

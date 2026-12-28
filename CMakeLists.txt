@@ -40,6 +40,15 @@ if(NOT CHAOX_MOTOR_DISABLE MATCHES "^[01]$")
     message(FATAL_ERROR "CHAOX_MOTOR_DISABLE 只能是 0 或 1，当前值: '${CHAOX_MOTOR_DISABLE}'")
 endif()
 
+# 编译期路线镜像开关（注入 Core/Inc/mission_config.h 的 CHAOX_ROUTE_MIRROR）：
+#   0 = 默认路线（d1=2, d2=4, d3=6, 返程 2 号侧）
+#   1 = 镜像路线（d1=3, d2=5, d3=7, 返程 3 号侧）
+# 切换：cmake -S . -B build/Debug -DCHAOX_ROUTE_MIRROR=1（或 flash.py --mirror / 勾选「镜像路线」）
+set(CHAOX_ROUTE_MIRROR "0" CACHE STRING "0 = 默认路线（2/4/6，默认）；1 = 镜像路线（3/5/7）")
+if(NOT CHAOX_ROUTE_MIRROR MATCHES "^[01]$")
+    message(FATAL_ERROR "CHAOX_ROUTE_MIRROR 只能是 0 或 1，当前值: '${CHAOX_ROUTE_MIRROR}'")
+endif()
+
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 
@@ -75,6 +84,8 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
     # 电机总开关：来自上方 cache 变量（默认 1 = 电机禁转测试版；0 = 正常输出电机）
     CHAOX_MOTOR_DISABLE=${CHAOX_MOTOR_DISABLE}
+    # 路线镜像开关：来自上方 cache 变量（默认 0 = 2/4/6；1 = 3/5/7）
+    CHAOX_ROUTE_MIRROR=${CHAOX_ROUTE_MIRROR}
 )
 
 # Remove wrong libob.a library dependency when using cpp files
