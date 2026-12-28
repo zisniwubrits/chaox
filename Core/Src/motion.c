@@ -456,8 +456,8 @@ uint8_t Motion_TurnToHeadingCore(float target_yaw, int16_t max_pwm, uint32_t now
         return 1U;
     }
 
-    /* 防盲转保护：IMU 超过 60 ms 未刷新时立刻停机等待 I2C 自恢复 */
-    if (s_imu_online == 0U || MPU6050_IsOnline(60U) == 0U)
+    /* 防盲转保护：IMU 超过 150 ms 未刷新时立刻停机等待 I2C 自恢复（过滤 64~75 ms 短时 I2C4 抖动） */
+    if (s_imu_online == 0U || MPU6050_IsOnline(150U) == 0U)
     {
         s_turn_settling = 0U;
         Motion_StopAll();
