@@ -125,7 +125,7 @@ extern "C" {
 #define MISSION_DIST_GAP_MAX_CM            48.0f   /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
 /* 任务一专用。先降速抑制接线惯性，前移量单独标定，不影响返程。 */
-#define MISSION_T1_REJOIN_CM               3.0f
+#define MISSION_T1_REJOIN_CM               4.5f
 #define MISSION_T1_SCAN_DEG                20.0f   /* 回正 0° 未见线时的小幅双侧搜线范围（deg） */
 #define MISSION_T1_CAPTURE_DEG             8.0f    /* 回正阶段即捕即切允许的最大偏航角（deg） */
 #define MISSION_T1_SCAN_CAPTURE_DEG        14.0f   /* 扫线阶段允许捕获的最大偏航角（deg），避免歪着大角度冲出 */
@@ -164,8 +164,8 @@ extern "C" {
 #define MISSION_MAP_LIGHT_TRACK_MAX_CMS    1.5f    /* 有线时的极轻柔灰度微调上限（cm/s，全白完全忽略） */
 
 /* 仅用于任务二并线至十字对齐的主直道。 */
-#define MISSION_T2_MAIN_TRACK_KP           0.9f
-#define MISSION_T2_MAIN_TRACK_MAX_CMS      4.0f
+#define MISSION_T2_MAIN_TRACK_KP           1.6f
+#define MISSION_T2_MAIN_TRACK_MAX_CMS      7.5f
 #define MISSION_T2_MAIN_YAW_BAND_DEG       3.0f    /* 窄线可见时，带内由灰度回中和角速度阻尼控制 */
 #define MISSION_T2_MAIN_ENTRY_YAW_DEG      0.0f    /* 取消并线后默认左偏，避免落偏左时越走越左 */
 #define MISSION_T2_MAIN_ENTRY_CM           12.0f   /* 首次见窄线或到达此里程后取消偏角 */
@@ -251,8 +251,8 @@ extern "C" {
 #define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* 圆环距目标转角 ≤20° 时提前降速 */
 #define MISSION_ARC_YAW_TOL_DEG            2.0f    /* 圆环累计转角提前切换容差（deg） */
 #define MISSION_DIST_RING_DIAG_CM          88.2f   /* 过中心区 O 的斜线直径长度（新赛道实测） */
-#define MISSION_T3_TRACK_KP                1.6f    /* 任务三有窄线时的灰度纠偏增益（cm/s per error） */
-#define MISSION_T3_TRACK_MAX_CMS           7.5f    /* 任务三有窄线时的灰度纠偏上限（cm/s） */
+#define MISSION_T3_TRACK_KP                2.2f    /* 任务三有窄线时的灰度纠偏增益（cm/s per error） */
+#define MISSION_T3_TRACK_MAX_CMS           9.5f    /* 任务三有窄线时的灰度纠偏上限（cm/s） */
 #define MISSION_T3_ARC_YAW_BAND_DEG        10.0f   /* 圆弧段见窄线时的 IMU 航向死区（deg），避免 IMU 与灰度抢控制权 */
 #define MISSION_T3_ARC_FF_CMS              2.6f    /* 圆环弧段曲率差速前馈（cm/s），抵消圆弧自身曲率避免航向滞后甩出圆外 */
 #define MISSION_T3_ARC_SPEED_CMS           10.5f   /* 圆弧慢速巡航，确保 S2 稳咬黑线 */
@@ -273,8 +273,8 @@ extern "C" {
 #define MISSION_DIST_RETURN_TO_GAP_MIN_CM  95.0f   /* 过十字路口后到 2/3 断线端的最小门控距离 */
 #define MISSION_DIST_RETURN_TO_GAP_MAX_CM  165.0f  /* 过十字路口后到 2/3 断线端的最大保护距离 */
 #define MISSION_DIST_START_SEG_CM          60.0f   /* 返程断线端到 1 号起点的起点段长度 */
-#define MISSION_T5_RET_TRACK_KP            1.4f    /* 返程直道窄线纯灰度循迹增益（cm/s per error） */
-#define MISSION_T5_RET_TRACK_MAX_CMS       7.5f    /* 返程直道灰度差速上限（cm/s） */
+#define MISSION_T5_RET_TRACK_KP            2.2f    /* 返程直道窄线纯灰度循迹增益（cm/s per error） */
+#define MISSION_T5_RET_TRACK_MAX_CMS       9.5f    /* 返程直道灰度差速上限（cm/s） */
 #define MISSION_T5_RET_REF_ALPHA           0.05f   /* 居中走稳时返程中轴基准航向低通更新系数（10 ms/步） */
 #define MISSION_T5_RET_REF_MAX_GZ_DPS      12.0f   /* 允许更新返程中轴基准航向的最大角速度（deg/s） */
 #define MISSION_T5_RET_GAP_WHITE_MS        1200U   /* 中轴实线连续全白 >=1200 ms 确认进入大空白段（过滤短白，无距离硬编码） */
