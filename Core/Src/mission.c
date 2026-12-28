@@ -2267,7 +2267,7 @@ static void Mission_RunTask4_CrossO(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(plan->diag_yaw, spd, 1U, 0, MOTION_MODE_STRAIGHT);
+            Mission_TrackReturnStraight(plan->diag_yaw, spd, 0U);
             break;
         }
 
