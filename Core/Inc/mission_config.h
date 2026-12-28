@@ -143,7 +143,7 @@ extern "C" {
 #define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.0f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
 #define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 沿 U 型弧贴近垂直主线，满 84° 或见 T 口黑带切入 5 步闭环回中轴 */
-#define MISSION_T1_ARC_T_MIN_YAW_DEG       72.0f   /* 开始检测主路 T 字口的最小转角（保留 3 路压黑提前出弧） */
+#define MISSION_T1_ARC_T_MIN_YAW_DEG       60.0f   /* 开始检测主路 T 字口的最小转角（兼容 68°~71.5° 撞主线 T 口与双线分叉提前出弧） */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
 #define MISSION_MAP_T1_HORIZ_MIN_CM        4.0f    /* 水平段最小直行距离（cm），达到后允许按灰度内偏提前入弧 */

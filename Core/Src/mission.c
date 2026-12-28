@@ -1173,8 +1173,17 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
             }
             else if (track_tick != 0U)
             {
-                s_bar_hit_cnt = (Track_BlackCount() >= MISSION_T1_ARC_T_BLACK_MIN)
-                                ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
+                uint8_t s0 = Track_IsSensorBlackFiltered(0U);
+                uint8_t s1 = Track_IsSensorBlackFiltered(1U);
+                uint8_t s3 = Track_IsSensorBlackFiltered(3U);
+                uint8_t s4 = Track_IsSensorBlackFiltered(4U);
+                uint8_t split_hit = (dist >= 16.0f &&
+                                     ((s0 != 0U && (s3 != 0U || s4 != 0U)) ||
+                                      (s4 != 0U && s1 != 0U))) ? 1U : 0U;
+                uint8_t t_hit = (Track_BlackCount() >= MISSION_T1_ARC_T_BLACK_MIN ||
+                                 split_hit != 0U) ? 1U : 0U;
+
+                s_bar_hit_cnt = (t_hit != 0U) ? (uint8_t)(s_bar_hit_cnt + 1U) : 0U;
             }
 
             if (turn >= MISSION_T1_ARC_EXIT_YAW_DEG || s_bar_hit_cnt >= MISSION_T1_ARC_T_HITS)
