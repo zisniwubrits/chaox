@@ -190,6 +190,7 @@ extern "C" {
 #define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 20.0f  /* 十字路口转进支线距目标角 ±20° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_BRANCH_MIN_MS       150U   /* 十字路口转进支线见线提前停转的最小驻留时长（ms），防刚起步在主路上误触发 */
 #define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  25.0f   /* 支线回主路转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_MAIN_AVOID_DEG     38.0f   /* 回中轴原地转弯避开支线的安全避让角（deg），过窗后 S2 见黑即停 */
 #define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */
 
 /* 五边形全圈连续循迹（沿用 59c7dba 实车验证参数，仅优化末边出圈与出支线）。 */
@@ -206,14 +207,15 @@ extern "C" {
 #define MISSION_PENT_EXIT_MIN_TURN_DEG     250.0f  /* 第 5 条边走完出圈所需的最小累计转角（deg，过滤前 4 条边） */
 #define MISSION_PENT_EXIT_YAW_TOL_DEG      32.0f   /* 第 5 条边走完时与末边对应角（∓36°）的允许航向偏差（deg） */
 #define MISSION_PENT_EXIT_CORNER_COUNT     4U      /* 走完 4 个拐角（进入第 5 条边）即允许按拐角+里程出圈 */
-#define MISSION_PENT_EXIT_CORNER_MIN_CM    72.0f   /* 拐角计数出圈判据的最小累计里程（cm） */
+#define MISSION_PENT_EXIT_CORNER_MIN_CM    80.0f   /* 拐角计数出圈判据的最小累计里程（cm） */
+#define MISSION_PENT_EXIT_CORNER_MIN_TURN_DEG 220.0f /* 拐角计数出圈判据的最小净累计转角下限（deg） */
 #define MISSION_PENT_EXIT_EDGE_MIN_CM      8.0f    /* 第 5 条边最短循迹里程门控（cm，最近一次拐角见线后至少走满此里程才允许出圈） */
 #define MISSION_PENT_CORNER_MIN_TURN_DEG   30.0f   /* 单次 RECOVER 旋转满此角度后重新见线才计为完成 1 个拐角（deg） */
 #define MISSION_PENT_EXIT_REL_TURN_DEG     54.0f   /* 五边形末边回接入顶点后转向返程支线的相对转角（deg） */
 #define MISSION_T2_TURN_BACK_LINE_WIN_DEG  25.0f   /* 末边回支线转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_BACK_LINE_MIN_MS   150U    /* 末边回支线转弯见线提前停转的最小驻留时长（ms） */
 #define MISSION_PENT_LOOP_DONE_DEG         345.0f  /* 兜底判圈：沿绕行方向的净累计转角达到此值强制退出（deg） */
-#define MISSION_PENT_LOOP_MIN_CM           45.0f   /* 判圈最小行驶里程（cm，沿用 59c7dba 实车验证值） */
+#define MISSION_PENT_LOOP_MIN_CM           78.0f   /* 判圈最小行驶里程（cm，4 边实测 ~67~70 cm、5 边实测 ~86 cm，防止陀螺仪偏航时从纯 IMU 出圈分支或兜底分支在第 4 边提前出圈） */
 #define MISSION_PENT_LOOP_MAX_CM           280.0f  /* 整圈行驶里程上限（cm），超限停机 */
 #define MISSION_PENT_LOOP_TIMEOUT_MS       40000U  /* 整圈时限（ms），超时停机 */
 #define MISSION_PENT_IMU_STALE_MS          600U    /* 五边形阶段 IMU 离线判故障门槛（ms），避免 I2C4 杜邦线短时抖动几十毫秒就误锁死 T2_PENT_FAULT */

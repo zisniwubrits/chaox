@@ -341,11 +341,22 @@ static HAL_StatusTypeDef MPU6050_UpdateInternal(uint8_t use_auto_dt, float expli
     /* 停稳时舍弃整段积分，复位前一帧角速度，避免松刹时补积静止噪声。 */
     if (hold_yaw != 0U)
     {
-        gz_eff = 0.0f;
+        gz_eff          = 0.0f;
+        s_prev_valid_gz = 0.0f;
+        s_has_valid_gz  = 1U;
+        s_glitch_streak = 0U;
     }
     else if (dt_s > 0.0f)
     {
-        s_data.yaw_deg += 0.5f * (s_prev_gz_dps + gz_eff) * dt_s;
+        float delta_yaw = 0.5f * (s_prev_gz_dps + gz_eff) * dt_s;
+        if (fabsf(delta_yaw) <= MPU6050_MAX_STEP_YAW_DEG)
+        {
+            s_data.yaw_deg += delta_yaw;
+        }
+        else
+        {
+            gz_eff = 0.0f;
+        }
     }
 
     s_prev_gz_dps      = gz_eff;
