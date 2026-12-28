@@ -217,6 +217,8 @@ static const RingReturnPlan_t *Mission_GetRingReturnPlan(uint8_t exit_node)
 
 static uint8_t s_arc_committed;
 static uint8_t s_main_entry;
+static float   s_ret_axis_yaw = 180.0f;
+static uint32_t s_ret_ref_tick = 0U;
 #if (MISSION_MAP_GUIDED_T1 == 0U)
 /* 只在任务一水平段及 R30 使用，重找线不丢失已经走过的里程。 */
 static uint8_t s_scan_phase, s_rejoin_retry;
@@ -643,6 +645,47 @@ static void Mission_TrackTask3Arc(int8_t arc_dir, float speed_cms, float target_
                                 -speed_cms, speed_cms);
     Motion_SetTargetSpeed(speed_cms - diff, speed_cms + diff);
     Motion_SetMode(MOTION_MODE_CURVE);
+}
+
+/* 任务五返程中轴直道控制：1..2 路窄线纯灰度循迹（居中走稳时低通更新中轴基准航向），
+ * 压宽黑带（≥3 路）或全白丢线时屏蔽灰度，纯 IMU 锁 ref_yaw 笔直冲过。 */
+static void Mission_TrackReturnStraight(float ref_yaw, float speed_cms, uint8_t update_ref_yaw)
+{
+    uint8_t cnt    = Track_BlackCount();
+    uint8_t narrow = (Lost_Flag == 0U && cnt >= 1U && cnt <= 2U) ? 1U : 0U;
+
+    if (narrow != 0U)
+    {
+        float gz = (Motion_IsImuOnline() != 0U) ? Motion_GetGyroZ() : 0.0f;
+        float diff = Mission_ClampF(((float)Track_Error * MISSION_T5_RET_TRACK_KP) - (0.04f * gz),
+                                    -MISSION_T5_RET_TRACK_MAX_CMS,
+                                    MISSION_T5_RET_TRACK_MAX_CMS);
+        float left_cms  = Mission_ClampF(speed_cms - diff, 1.5f, 22.0f);
+        float right_cms = Mission_ClampF(speed_cms + diff, 1.5f, 22.0f);
+
+        Motion_SetTargetSpeed(left_cms, right_cms);
+        Motion_SetMode(MOTION_MODE_STRAIGHT);
+
+        if (update_ref_yaw != 0U &&
+            cnt == 1U &&
+            Track_IsSensorBlack(2U) != 0U &&
+            Mission_Fabs(gz) <= MISSION_T5_RET_REF_MAX_GZ_DPS)
+        {
+            uint32_t now = HAL_GetTick();
+
+            if ((uint32_t)(now - s_ret_ref_tick) >= 10U)
+            {
+                float err = MPU6050_AngleDiff(Motion_GetYawWrapped(), s_ret_axis_yaw);
+
+                s_ret_ref_tick = now;
+                s_ret_axis_yaw = MPU6050_AngleDiff(s_ret_axis_yaw + (MISSION_T5_RET_REF_ALPHA * err), 0.0f);
+            }
+        }
+    }
+    else
+    {
+        Motion_DriveHeadingSpeed(ref_yaw, speed_cms);
+    }
 }
 
 /* 主直道见窄线优先回中，进缝全白和横带只保向。其余地图段仍用轻微灰度修正。 */
@@ -2212,6 +2255,7 @@ static void Mission_RunTask5_Return(uint32_t now,
                         {
                             MPU6050_ResetYaw(180.0f);
                         }
+                        s_ret_axis_yaw = Motion_GetYawWrapped();
                         Track_ResetState();
                         PID_Reset();
                         Mission_EnterState(MISSION_T5_MAIN_TO_CROSS, now);
@@ -2229,6 +2273,7 @@ static void Mission_RunTask5_Return(uint32_t now,
                 {
                     MPU6050_ResetYaw(180.0f);
                 }
+                s_ret_axis_yaw = Motion_GetYawWrapped();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T5_MAIN_TO_CROSS, now);
@@ -2255,21 +2300,34 @@ static void Mission_RunTask5_Return(uint32_t now,
             Mission_DriveTask3Map(180.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
 #else
-            if (dist < (MISSION_DIST_RETURN_MAIN_CM * 0.65f))
+            Track_ClearCrossFlag();
+
+            if (track_tick != 0U)
             {
-                Track_ClearCrossFlag();
+                if (Track_IsAllWhite() != 0U)
+                {
+                    if (s_gap_white_cnt < 0xFFFFU)
+                    {
+                        s_gap_white_cnt++;
+                    }
+                }
+                else
+                {
+                    s_gap_white_cnt = 0U;
+                }
             }
 
-            if (Track_CrossFlag != 0U ||
-                dist >= MISSION_DIST_RETURN_MAIN_CM ||
-                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_RETURN_MAIN_CM) * 2U))
+            if (s_gap_white_cnt >= MISSION_T5_RET_GAP_WHITE_MS ||
+                elapsed >= 25000U)
             {
+                MISSION_SET_T3_EXIT_REASON((s_gap_white_cnt >= MISSION_T5_RET_GAP_WHITE_MS)
+                                           ? "WHITE" : "TIME");
                 Track_ClearCrossFlag();
-                Mission_EnterState(MISSION_T5_PASS_CROSS, now);
+                Mission_EnterState(MISSION_T5_CROSS_GAP_BACK, now);
                 break;
             }
 
-            Mission_DriveTask3Map(180.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
+            Mission_TrackReturnStraight(s_ret_axis_yaw, spd, 1U);
             break;
 #endif
         }
@@ -2427,55 +2485,31 @@ static void Mission_RunTask5_Return(uint32_t now,
         case MISSION_T5_CROSS_GAP_BACK:
         {
             Track_ClearCrossFlag();
-            Motion_DriveHeadingSpeed(s_target_yaw, MISSION_SPEED_ALIGN_CMS);
+            Motion_DriveHeadingSpeed(s_ret_axis_yaw, MISSION_SPEED_ALIGN_CMS);
 
-            if (s_ret_subphase != 0U)
+            if (track_tick != 0U)
             {
-                float adv_dist = Encoder_GetDistanceCm() - s_ret_sub_dist_cm;
-
-                if (adv_dist >= MISSION_GAP_REJOIN_ADVANCE_CM ||
-                    (uint32_t)(now - s_ret_sub_tick) >= 1000U)
+                if (Track_BlackCount() >= 1U)
                 {
-                    Motion_StopAll();
-                    Mission_LedSet(0U);
-                    Mission_EnterState(MISSION_T5_ALIGN_180, now);
-                }
-                break;
-            }
-
-            if (dist >= MISSION_DIST_GAP_MIN_CM)
-            {
-                if (track_tick != 0U)
-                {
-                    if (Track_BlackCount() >= 1U)
+                    if (s_line_hit_cnt < 0xFFU)
                     {
-                        if (s_line_hit_cnt < 0xFFU)
-                        {
-                            s_line_hit_cnt++;
-                        }
-                    }
-                    else
-                    {
-                        s_line_hit_cnt = 0U;
+                        s_line_hit_cnt++;
                     }
                 }
-
-                if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES)
+                else
                 {
-                    Mission_LedSet(1U);
-                    s_ret_subphase    = 1U;
-                    s_ret_sub_tick    = now;
-                    s_ret_sub_dist_cm = Encoder_GetDistanceCm();
-                    break;
+                    s_line_hit_cnt = 0U;
                 }
             }
 
-            if (dist >= MISSION_DIST_GAP_MAX_CM || elapsed >= 4500U)
+            if (s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES ||
+                elapsed >= 12000U)
             {
-                Mission_LedSet(0U);
-                s_ret_subphase    = 1U;
-                s_ret_sub_tick    = now;
-                s_ret_sub_dist_cm = Encoder_GetDistanceCm();
+                MISSION_SET_T3_EXIT_REASON((s_line_hit_cnt >= MISSION_GAP_LINE_HIT_FRAMES)
+                                           ? "LINE" : "TIME");
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T5_TO_START, now);
             }
             break;
         }
@@ -2494,25 +2528,105 @@ static void Mission_RunTask5_Return(uint32_t now,
 
         case MISSION_T5_TO_START:
         {
-            if (dist < (MISSION_DIST_START_SEG_CM * 0.70f))
-            {
-                Track_ClearCrossFlag();
-            }
-
-            if (Track_CrossFlag != 0U ||
-                dist >= MISSION_DIST_START_SEG_CM ||
-                elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_START_SEG_CM) * 2U))
+            if (elapsed >= 12000U)
             {
                 Motion_StopAll();
                 Track_ClearCrossFlag();
                 Mission_BuzzerSet(1U);
                 s_led_tick = now;
                 Mission_LedSet(1U);
+                MISSION_SET_T3_EXIT_REASON("TIME");
                 Mission_EnterState(MISSION_FINISH, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackSpeed(180.0f, track_updated, MISSION_SPEED_STRAIGHT_CMS);
+            if (s_ret_subphase == 0U)
+            {
+                uint8_t m1_hit = 0U;
+
+                Mission_UpdateCrossRearm(track_tick);
+                if (s_cross_rearmed == 0U)
+                {
+                    Track_ClearCrossFlag();
+                    s_bar_hit_cnt = 0U;
+                }
+                else
+                {
+                    m1_hit = Mission_CheckCrossBar(track_tick);
+                }
+
+                if (m1_hit != 0U)
+                {
+                    Track_ClearCrossFlag();
+                    s_ret_subphase  = 1U;
+                    s_cross_rearmed = 0U;
+                    s_narrow_cnt    = 0U;
+                    s_gap_white_cnt = 0U;
+#if (MISSION_NO_VISION_MODE != 0U) && (MISSION_LOG_ENABLE != 0U)
+                    if (huart3.gState == HAL_UART_STATE_READY)
+                    {
+                        Mission_Fix1_t dist_f = Mission_SplitFloat1(dist);
+                        Mission_Fix1_t yaw_f  = Mission_SplitFloat1(Motion_GetYaw());
+                        int len = snprintf(s_log_buf, sizeof(s_log_buf),
+                                           "[MIS] T5_M1_SEEN d=%s%ld.%ld yaw=%s%ld.%ld by=BAR\r\n",
+                                           dist_f.sign, dist_f.whole, dist_f.frac,
+                                           yaw_f.sign, yaw_f.whole, yaw_f.frac);
+                        if (len > 0)
+                        {
+                            uint16_t tx_len = (len < (int)sizeof(s_log_buf))
+                                              ? (uint16_t)len
+                                              : (uint16_t)(sizeof(s_log_buf) - 1U);
+                            if (HAL_UART_Transmit_IT(&huart3, (uint8_t *)s_log_buf, tx_len) == HAL_OK)
+                            {
+                                s_last_log_tick = now;
+                            }
+                        }
+                    }
+#endif
+                }
+            }
+            else if (s_ret_subphase == 1U)
+            {
+                Track_ClearCrossFlag();
+                Mission_UpdateCrossRearm(track_tick);
+                if (s_cross_rearmed != 0U)
+                {
+                    s_ret_subphase  = 2U;
+                    s_gap_white_cnt = 0U;
+                }
+            }
+            else
+            {
+                Track_ClearCrossFlag();
+                if (track_tick != 0U)
+                {
+                    if (Track_IsAllWhite() != 0U)
+                    {
+                        if (s_gap_white_cnt < 0xFFFFU)
+                        {
+                            s_gap_white_cnt++;
+                        }
+                    }
+                    else
+                    {
+                        s_gap_white_cnt = 0U;
+                    }
+                }
+
+                if (s_gap_white_cnt >= MISSION_T5_RET_END_WHITE_MS)
+                {
+                    Motion_StopAll();
+                    Track_ClearCrossFlag();
+                    Mission_BuzzerSet(1U);
+                    s_led_tick = now;
+                    Mission_LedSet(1U);
+                    MISSION_SET_T3_EXIT_REASON("WHITE");
+                    Mission_EnterState(MISSION_FINISH, now);
+                    break;
+                }
+            }
+
+            Mission_TrackReturnStraight(s_ret_axis_yaw, MISSION_SPEED_STRAIGHT_CMS, 1U);
             break;
         }
 
