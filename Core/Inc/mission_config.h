@@ -145,12 +145,12 @@ extern "C" {
 #define MISSION_T1_ALIGN0_REV_GLITCH_DEG   10.0f   /* T1_ALIGN_0 回正中 |yaw| 较历史最优值反向增大超此阈值判定为 IMU 假角速度毛刺（deg） */
 #define MISSION_T1_ALIGN0_FALLBACK_MS      680U    /* T1_ALIGN_0 检测到反向毛刺后按正常 45° 转向耗时提前停转并归零航向（ms） */
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
-#define MISSION_T1_ARC_FF_DIFF_CMS         3.2f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s） */
-#define MISSION_T1_ARC_TRACK_KP            2.6f    /* 每单位灰度偏差的单轮修正量（cm/s），强力拉回 S2 对黑 */
+#define MISSION_T1_ARC_FF_DIFF_CMS         2.6f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s，兼顾 246 不内切与 357 不外漂） */
+#define MISSION_T1_ARC_TRACK_KP            2.3f    /* 每单位灰度偏差的单轮修正量（cm/s），拉回 S2 对黑 */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
 #define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
-#define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.6f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
+#define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.2f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
 #define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 沿 U 型弧贴近垂直主线，满 84° 或见 T 口黑带切入 5 步闭环回中轴 */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       60.0f   /* 开始检测主路 T 字口的最小转角（兼容 68°~71.5° 撞主线 T 口与双线分叉提前出弧） */

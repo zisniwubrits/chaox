@@ -1717,7 +1717,9 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             if (s_state == MISSION_T2_PENT_TURN &&
                 elapsed >= MISSION_PENT_ENTRY_LINE_MIN_MS &&
                 Mission_Fabs(MPU6050_AngleDiff(s_target_yaw, Motion_GetYawWrapped())) <= MISSION_PENT_ENTRY_LINE_WIN_DEG &&
-                Track_IsSensorBlackFiltered(2U) != 0U)
+                (Track_IsSensorBlackFiltered(1U) != 0U ||
+                 Track_IsSensorBlackFiltered(2U) != 0U ||
+                 Track_IsSensorBlackFiltered(3U) != 0U))
             {
                 line_stop = 1U;
             }
