@@ -212,7 +212,7 @@ extern "C" {
 #define MISSION_T2_TURN_BACK_LINE_WIN_DEG  25.0f   /* 末边回支线转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_BACK_LINE_MIN_MS   150U    /* 末边回支线转弯见线提前停转的最小驻留时长（ms） */
 #define MISSION_PENT_LOOP_DONE_DEG         345.0f  /* 兜底判圈：沿绕行方向的净累计转角达到此值强制退出（deg） */
-#define MISSION_PENT_LOOP_MIN_CM           45.0f   /* 判圈最小行驶里程（cm，沿用 59c7dba 实车验证值） */
+#define MISSION_PENT_LOOP_MIN_CM           78.0f   /* 判圈最小行驶里程（cm，4 边实测 ~67~70 cm、5 边实测 ~86 cm，防止陀螺仪偏航时从纯 IMU 出圈分支或兜底分支在第 4 边提前出圈） */
 #define MISSION_PENT_LOOP_MAX_CM           280.0f  /* 整圈行驶里程上限（cm），超限停机 */
 #define MISSION_PENT_LOOP_TIMEOUT_MS       40000U  /* 整圈时限（ms），超时停机 */
 #define MISSION_PENT_IMU_STALE_MS          600U    /* 五边形阶段 IMU 离线判故障门槛（ms），避免 I2C4 杜邦线短时抖动几十毫秒就误锁死 T2_PENT_FAULT */
