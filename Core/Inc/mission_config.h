@@ -145,12 +145,12 @@ extern "C" {
 #define MISSION_T1_ALIGN0_REV_GLITCH_DEG   10.0f   /* T1_ALIGN_0 回正中 |yaw| 较历史最优值反向增大超此阈值判定为 IMU 假角速度毛刺（deg） */
 #define MISSION_T1_ALIGN0_FALLBACK_MS      680U    /* T1_ALIGN_0 检测到反向毛刺后按正常 45° 转向耗时提前停转并归零航向（ms） */
 #define MISSION_T1_ARC_SPEED_CMS           11.0f   /* R30 基速，单轮修正上限等于基速 */
-#define MISSION_T1_ARC_FF_DIFF_CMS         2.4f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s） */
-#define MISSION_T1_ARC_TRACK_KP            1.75f   /* 每单位灰度偏差的单轮修正量（cm/s） */
+#define MISSION_T1_ARC_FF_DIFF_CMS         3.2f    /* R30 正常巡航速度（11 cm/s）下单轮曲率前馈差速（cm/s） */
+#define MISSION_T1_ARC_TRACK_KP            2.6f    /* 每单位灰度偏差的单轮修正量（cm/s），强力拉回 S2 对黑 */
 #define MISSION_T1_ARC_RECOVER_OUTER_CMS   14.0f   /* 丢线时外轮速度，内轮刹停 */
 #define MISSION_T1_ARC_SLOW_YAW_DEG        70.0f   /* 地图版 R30 末段循迹和找线同步降速 */
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
-#define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.0f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
+#define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.6f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
 #define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 沿 U 型弧贴近垂直主线，满 84° 或见 T 口黑带切入 5 步闭环回中轴 */
 #define MISSION_T1_ARC_T_MIN_YAW_DEG       60.0f   /* 开始检测主路 T 字口的最小转角（兼容 68°~71.5° 撞主线 T 口与双线分叉提前出弧） */
@@ -197,7 +197,7 @@ extern "C" {
 #define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm，沿用 59c7dba 实车验证值） */
 #define MISSION_MAP_T2_BRANCH_BACK_CM      10.0f   /* 出五边形转回支线后返程的最大里程保护（cm，优先由主路十字在 ≥1.0 cm 后触发） */
 #define MISSION_T2_BRANCH_BACK_MIN_CM      1.0f    /* 返程支线开启主路十字检测的最小里程门控（cm，实测主路十字在 2.3~3.4 cm） */
-#define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 28.0f  /* 十字路口转进支线距目标角 ±28° 内允许中路 S2 见线提前停转（兼容左右转偏心在 62°~80° 压支线，防 52°~54° 过早斜冲） */
+#define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 18.0f  /* 十字路口转进支线距目标角 ±18° 内（|yaw|>=72°）才允许中路 S2 见线提前停转，防 62° 过早斜冲 */
 #define MISSION_T2_TURN_BRANCH_MIN_MS       150U   /* 十字路口转进支线见线提前停转的最小驻留时长（ms），防刚起步在主路上误触发 */
 #define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  38.0f   /* 支线回主路转弯距目标角 ±38° 内允许中路 S2 见线提前停转（deg，兼容五边形出口偏心提前见主线） */
 #define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */
