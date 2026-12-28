@@ -182,16 +182,20 @@ extern "C" {
 #define MISSION_DIST_CROSS_TO_MARK3_CM     99.9f   /* 主路十字路口到 3 号短横线距离（新赛道实测） */
 #define MISSION_DIST_MARK3_TO_RING_CM      21.0f   /* 3 号短横线到圆环入口距离（新赛道实测） */
 #define MISSION_T3_ENTRY_PAUSE_MS          350U    /* 圆环入口检测到后先刹停停稳时长（ms，同任务二十字路口） */
-#define MISSION_T3_ENTRY_ALIGN_CM          4.0f    /* 圆环入口停稳后再微前移对齐轴心距离（cm，独立可调） */
+#define MISSION_T3_ENTRY_ALIGN_CM          4.0f    /* 圆环入口停稳后再微前移对齐轴心距离（cm） */
+#define MISSION_T3_ENTRY_CATCH_MIN_YAW_DEG 40.0f   /* 入环转角达到 ±40° 后开启中路见线即停 */
+#define MISSION_T3_ENTRY_CATCH_HITS        1U      /* 转角窗内中路 S2 见黑即停（1 帧确认） */
 #define MISSION_RING_RADIUS_CM             44.1f   /* 圆环半径（新赛道实测 D=88.2 cm） */
 #define MISSION_DIST_RING_ARC_45_CM        34.6f   /* 圆环 45° 弧长（R=44.1 cm） */
 #define MISSION_DIST_RING_ARC_135_CM       103.9f  /* 圆环 135° 弧长（R=44.1 cm） */
 #define MISSION_RING_SLOW_REMAIN_DEG       20.0f   /* 圆环距目标转角 ≤20° 时提前降速 */
 #define MISSION_ARC_YAW_TOL_DEG            5.0f    /* 圆环累计转角提前切换容差（deg） */
 #define MISSION_DIST_RING_DIAG_CM          88.2f   /* 过中心区 O 的斜线直径长度（新赛道实测） */
-#define MISSION_T3_TRACK_KP                0.8f    /* 任务三有窄线时的轻柔灰度纠偏增益（cm/s per error） */
-#define MISSION_T3_TRACK_MAX_CMS           3.0f    /* 任务三有窄线时的灰度纠偏上限（cm/s） */
-#define MISSION_T3_LOST_SEARCH_CMS         2.2f    /* 任务三全白时按循迹历史方向找线的差速偏置（cm/s） */
+#define MISSION_T3_TRACK_KP                1.6f    /* 任务三有窄线时的灰度纠偏增益（cm/s per error） */
+#define MISSION_T3_TRACK_MAX_CMS           7.5f    /* 任务三有窄线时的灰度纠偏上限（cm/s） */
+#define MISSION_T3_ARC_YAW_BAND_DEG        10.0f   /* 圆弧段见窄线时的 IMU 航向死区（deg），避免 IMU 与灰度抢控制权 */
+#define MISSION_T3_ARC_FF_CMS              2.6f    /* 圆环弧段曲率差速前馈（cm/s），抵消圆弧自身曲率避免航向滞后甩出圆外 */
+#define MISSION_T3_LOST_SEARCH_CMS         4.0f    /* 任务三全白时按循迹历史方向找线的差速偏置（cm/s） */
 #define MISSION_T3_LOST_MAX_YAW_DEG        18.0f   /* 任务三全白历史找线允许偏离理论航向的最大角度（deg） */
 #define MISSION_T3_EXIT_MAIN_CM            25.0f   /* 任务三单测模式回到中轴 180° 后直行出来一段再停稳的距离（cm） */
 

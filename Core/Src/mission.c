@@ -532,16 +532,19 @@ static void Mission_RunInitCalib(uint32_t now, uint32_t elapsed)
     }
 }
 
-/* 任务三地图主导控制：IMU 航向闭环为主，见窄线轻柔灰度纠偏，全白时查询循迹历史方向温和找线。 */
+/* 任务三地图主导控制：IMU 航向闭环为主，见窄线轻柔灰度纠偏，全白时查询循迹历史方向温和找线。
+ * curve_dir: 0=直道/斜线，+1=逆时针圆弧，-1=顺时针圆弧（用于叠加曲率前馈与无历史时的向内兜底）。 */
 static void Mission_DriveTask3Map(float target_yaw,
                                   float speed_cms,
                                   uint8_t allow_history_search,
+                                  int8_t curve_dir,
                                   Motion_Mode_t mode)
 {
     uint8_t cnt     = Track_BlackCount();
     uint8_t narrow  = (Lost_Flag == 0U && cnt >= 1U && cnt <= 2U) ? 1U : 0U;
     float   yaw_err = MPU6050_AngleDiff(target_yaw, Motion_GetYawWrapped());
     float   gz      = (Motion_IsImuOnline() != 0U) ? Motion_GetGyroZ() : 0.0f;
+    float   ff_diff = (float)curve_dir * MISSION_T3_ARC_FF_CMS;
     float   diff;
 
     if (narrow != 0U)
@@ -559,29 +562,30 @@ static void Mission_DriveTask3Map(float target_yaw,
             s_t3_last_dir = 0;
         }
 
-        yaw_err -= Mission_ClampF(yaw_err, -MISSION_T2_MAIN_YAW_BAND_DEG, MISSION_T2_MAIN_YAW_BAND_DEG);
+        float yaw_band = (curve_dir != 0) ? MISSION_T3_ARC_YAW_BAND_DEG : MISSION_T2_MAIN_YAW_BAND_DEG;
+        yaw_err -= Mission_ClampF(yaw_err, -yaw_band, yaw_band);
     }
 
-    diff = Mission_ClampF((0.45f * yaw_err) - (0.04f * gz), -8.0f, 8.0f);
+    diff = Mission_ClampF(ff_diff + (0.45f * yaw_err) - (0.04f * gz), -10.0f, 10.0f);
 
     if (narrow != 0U)
     {
         float trk_trim = Mission_ClampF((float)Track_Error * MISSION_T3_TRACK_KP,
                                         -MISSION_T3_TRACK_MAX_CMS,
                                         MISSION_T3_TRACK_MAX_CMS);
-        diff = Mission_ClampF(diff + trk_trim, -8.0f, 8.0f);
+        diff = Mission_ClampF(diff + trk_trim, -10.0f, 10.0f);
     }
     else if (allow_history_search != 0U && cnt == 0U)
     {
-        /* 全白丢线：按本段循迹历史方向往对应侧温和找线，同时受理论航向偏角窗口约束，避免甩飞。 */
-        int8_t search_dir = s_t3_last_dir;
+        /* 全白丢线：按本段循迹历史方向往对应侧找线；若圆弧段尚未见过线则向圆心方向找线。 */
+        int8_t search_dir = (s_t3_last_dir != 0) ? s_t3_last_dir : curve_dir;
         if (search_dir != 0)
         {
             float signed_dev = (float)search_dir * (-yaw_err);
             if (signed_dev < MISSION_T3_LOST_MAX_YAW_DEG)
             {
                 diff = Mission_ClampF(diff + ((float)search_dir * MISSION_T3_LOST_SEARCH_CMS),
-                                      -8.0f, 8.0f);
+                                      -10.0f, 10.0f);
                 mode = MOTION_MODE_RECOVER;
             }
         }
@@ -1596,7 +1600,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(0.0f, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(0.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
 #else
             uint8_t mark3_hit = 0U;
@@ -1623,7 +1627,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(0.0f, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(0.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
 #endif
         }
@@ -1683,7 +1687,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(0.0f, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(0.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
         }
 
@@ -1698,7 +1702,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(0.0f, MISSION_SPEED_ARC_SLOW_CMS, 1U, MOTION_MODE_HEADING);
+            Mission_DriveTask3Map(0.0f, MISSION_SPEED_ARC_SLOW_CMS, 1U, 0, MOTION_MODE_HEADING);
 
             if (dist >= MISSION_T3_ENTRY_ALIGN_CM || elapsed >= 1500U)
             {
@@ -1718,6 +1722,34 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 Motion_StopAll();
                 break;
             }
+            if (track_tick != 0U)
+            {
+                float   cur_yaw      = Motion_GetYawWrapped();
+                uint8_t in_catch_win = (plan->entry_yaw > 0.0f)
+                                       ? ((cur_yaw >= MISSION_T3_ENTRY_CATCH_MIN_YAW_DEG) ? 1U : 0U)
+                                       : ((cur_yaw <= -MISSION_T3_ENTRY_CATCH_MIN_YAW_DEG) ? 1U : 0U);
+
+                if (in_catch_win != 0U && Track_IsSensorBlack(2U) != 0U)
+                {
+                    if (s_line_hit_cnt < 0xFFU)
+                    {
+                        s_line_hit_cnt++;
+                    }
+                    if (s_line_hit_cnt >= MISSION_T3_ENTRY_CATCH_HITS)
+                    {
+                        Motion_StopAll();
+                        s_arc_start_yaw = Motion_GetYaw();
+                        Track_ResetState();
+                        PID_Reset();
+                        Mission_EnterState(MISSION_T3_RING_ARC, now);
+                        break;
+                    }
+                }
+                else
+                {
+                    s_line_hit_cnt = 0U;
+                }
+            }
             if (Motion_TurnToHeading(plan->entry_yaw, now) != 0U)
             {
                 s_arc_start_yaw = Motion_GetYaw();
@@ -1731,23 +1763,41 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
         case MISSION_T3_RING_ARC:
         {
             const RingForwardPlan_t *plan = Mission_GetRingForwardPlan(s_d3);
-            float    min_cm     = plan->arc_len_cm * 0.70f;
-            float    max_cm     = plan->arc_len_cm * 1.18f;
-            uint32_t max_ms     = MISSION_CM_TO_MS(plan->arc_len_cm * 1.45f) * 2U;
+            float    min_cm       = plan->arc_len_cm * 0.70f;
+            float    max_cm       = plan->arc_len_cm * 1.18f;
+            uint32_t max_ms       = MISSION_CM_TO_MS(plan->arc_len_cm * 1.45f) * 2U;
+            float    end_yaw      = plan->entry_yaw + plan->arc_delta_deg;
+            float    actual_delta = end_yaw - s_arc_start_yaw;
+
+            if (plan->arc_delta_deg < 0.0f)
+            {
+                if (actual_delta > 0.0f)
+                {
+                    actual_delta = 0.0f;
+                }
+            }
+            else
+            {
+                if (actual_delta < 0.0f)
+                {
+                    actual_delta = 0.0f;
+                }
+            }
+
             float    delta_yaw  = Motion_GetYaw() - s_arc_start_yaw;
             float    remain_deg = (plan->arc_delta_deg < 0.0f)
-                                  ? (delta_yaw - plan->arc_delta_deg)
-                                  : (plan->arc_delta_deg - delta_yaw);
+                                  ? (delta_yaw - actual_delta)
+                                  : (actual_delta - delta_yaw);
             float    arc_spd    = (remain_deg <= MISSION_RING_SLOW_REMAIN_DEG)
                                   ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_ARC_CMS;
-            float    target_yaw = Mission_ComputeRingTangentYaw(plan->entry_yaw,
-                                                                plan->arc_delta_deg,
+            float    target_yaw = Mission_ComputeRingTangentYaw(s_arc_start_yaw,
+                                                                actual_delta,
                                                                 dist);
 
             /* 沿圆环行驶途经 6/7 分支时忽略横向交叉标志，严格由地图弧长与累计转角定界 */
             Track_ClearCrossFlag();
 
-            if ((dist >= min_cm && Mission_IsArcAngleReached(plan->arc_delta_deg) != 0U) ||
+            if ((dist >= min_cm && Mission_IsArcAngleReached(actual_delta) != 0U) ||
                 dist >= max_cm ||
                 elapsed >= max_ms)
             {
@@ -1756,7 +1806,10 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(target_yaw, arc_spd, 1U, MOTION_MODE_CURVE);
+            {
+                int8_t arc_dir = (plan->arc_delta_deg < 0.0f) ? -1 : 1;
+                Mission_DriveTask3Map(target_yaw, arc_spd, 1U, arc_dir, MOTION_MODE_CURVE);
+            }
             break;
         }
 
@@ -1817,7 +1870,7 @@ static void Mission_RunTask4_CrossO(uint32_t now,
                 }
                 else
                 {
-                    Mission_DriveTask3Map(plan->diag_yaw, MISSION_SPEED_ARC_SLOW_CMS, 1U, MOTION_MODE_HEADING);
+                    Mission_DriveTask3Map(plan->diag_yaw, MISSION_SPEED_ARC_SLOW_CMS, 1U, 0, MOTION_MODE_HEADING);
                 }
                 break;
             }
@@ -1838,7 +1891,7 @@ static void Mission_RunTask4_CrossO(uint32_t now,
                     s_pent_align_active   = 1U;
                     s_pent_corner_tick    = now;
                     s_pent_corner_dist_cm = Encoder_GetDistanceCm();
-                    Mission_DriveTask3Map(plan->diag_yaw, MISSION_SPEED_ARC_SLOW_CMS, 1U, MOTION_MODE_HEADING);
+                    Mission_DriveTask3Map(plan->diag_yaw, MISSION_SPEED_ARC_SLOW_CMS, 1U, 0, MOTION_MODE_HEADING);
                     break;
                 }
             }
@@ -1853,7 +1906,7 @@ static void Mission_RunTask4_CrossO(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(plan->diag_yaw, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(plan->diag_yaw, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
         }
 
@@ -1929,7 +1982,10 @@ static void Mission_RunTask5_Return(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(target_yaw, arc_spd, 1U, MOTION_MODE_CURVE);
+            {
+                int8_t arc_dir = (ret_plan->arc_delta_deg < 0.0f) ? -1 : 1;
+                Mission_DriveTask3Map(target_yaw, arc_spd, 1U, arc_dir, MOTION_MODE_CURVE);
+            }
             break;
         }
 
@@ -1970,7 +2026,7 @@ static void Mission_RunTask5_Return(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(180.0f, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(180.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
 #else
             if (dist < (MISSION_DIST_RETURN_MAIN_CM * 0.65f))
@@ -1987,7 +2043,7 @@ static void Mission_RunTask5_Return(uint32_t now,
                 break;
             }
 
-            Mission_DriveTask3Map(180.0f, spd, 1U, MOTION_MODE_STRAIGHT);
+            Mission_DriveTask3Map(180.0f, spd, 1U, 0, MOTION_MODE_STRAIGHT);
             break;
 #endif
         }
