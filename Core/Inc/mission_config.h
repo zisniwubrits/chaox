@@ -243,7 +243,7 @@ extern "C" {
 #define MISSION_T3_ARC_NODE_MIN_CM         6.0f    /* 45° 弧段开启 6/7 号点交叉口检测的最小门控距离（cm） */
 #define MISSION_T3_NODE_ALIGN_CM           7.5f    /* 圆弧检测到 6/7/8/9 交叉口后沿弧微前移对齐轮轴距离（cm） */
 #define MISSION_T5_EXIT_ALIGN_CM           6.0f    /* 返程圆弧检测到圆环入口中轴分支后沿弧微前移对齐轮轴距离（cm） */
-#define MISSION_T5_EXIT_TURN_EXTRA_DEG     20.0f   /* 出圆转回中轴 180° 的额外兜底扫线行程（deg），避免提前截停在 S2 见黑前 */
+#define MISSION_T5_EXIT_TURN_EXTRA_DEG     38.0f   /* 出圆转回中轴 180° 的额外兜底扫线行程（deg），避免航向漂移时提前截停在 S2 见黑前 */
 #define MISSION_T4_DIAG_CATCH_MIN_TURN_DEG 42.0f   /* T4_TURN_DIAG 相对起始角转过 42° 避开圆弧后开启 S2 见黑即停 */
 #define MISSION_RING_RADIUS_CM             44.1f   /* 圆环半径（新赛道实测 D=88.2 cm） */
 #define MISSION_DIST_RING_ARC_45_CM        34.6f   /* 圆环 45° 弧长（R=44.1 cm） */
