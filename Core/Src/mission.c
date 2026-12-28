@@ -1079,6 +1079,17 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
             Track_ClearCrossFlag();
 
+            /* 不依赖 IMU 角度门槛：转满 180 ms 避开起步瞬间后，中灯 S2 一压到 2/3 号水平线立刻停转归零并切入 */
+            if (elapsed >= 180U && Track_IsSensorBlack(2U) != 0U)
+            {
+                Motion_StopAll();
+                MPU6050_ResetYaw(0.0f);
+                Track_ResetState();
+                PID_Reset();
+                Mission_EnterState(MISSION_T1_ARC_TO_MAIN, now);
+                break;
+            }
+
             if (cur_abs_yaw < s_align0_best_abs_yaw)
             {
                 s_align0_best_abs_yaw = cur_abs_yaw;
