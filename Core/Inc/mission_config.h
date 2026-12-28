@@ -125,7 +125,7 @@ extern "C" {
 #define MISSION_DIST_GAP_MAX_CM            48.0f   /* 空白区盲走最大保护距离（45 cm 标准空白段 + 3 cm 裕量） */
 #define MISSION_DIST_BRANCH_HORIZ_CM       40.0f   /* 2/3 号接线水平段长度 */
 /* 任务一专用。先降速抑制接线惯性，前移量单独标定，不影响返程。 */
-#define MISSION_T1_REJOIN_CM               4.5f
+#define MISSION_T1_REJOIN_CM               3.8f
 #define MISSION_T1_SCAN_DEG                20.0f   /* 回正 0° 未见线时的小幅双侧搜线范围（deg） */
 #define MISSION_T1_CAPTURE_DEG             8.0f    /* 回正阶段即捕即切允许的最大偏航角（deg） */
 #define MISSION_T1_SCAN_CAPTURE_DEG        14.0f   /* 扫线阶段允许捕获的最大偏航角（deg），避免歪着大角度冲出 */
