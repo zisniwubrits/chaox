@@ -197,7 +197,7 @@ extern "C" {
 #define MISSION_MAP_T2_BRANCH_CM           5.0f    /* 十字路口转 90° 后进入支线前移里程（cm，沿用 59c7dba 实车验证值） */
 #define MISSION_MAP_T2_BRANCH_BACK_CM      10.0f   /* 出五边形转回支线后返程的最大里程保护（cm，优先由主路十字在 ≥1.0 cm 后触发） */
 #define MISSION_T2_BRANCH_BACK_MIN_CM      1.0f    /* 返程支线开启主路十字检测的最小里程门控（cm，实测主路十字在 2.3~3.4 cm） */
-#define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 20.0f  /* 十字路口转进支线距目标角 ±20° 内允许中路 S2 见线提前停转（deg） */
+#define MISSION_T2_TURN_BRANCH_LINE_WIN_DEG 38.0f  /* 十字路口转进支线距目标角 ±38° 内允许中路 S2 见线提前停转（兼容左右转偏心在 55°~80° 压支线） */
 #define MISSION_T2_TURN_BRANCH_MIN_MS       150U   /* 十字路口转进支线见线提前停转的最小驻留时长（ms），防刚起步在主路上误触发 */
 #define MISSION_T2_TURN_MAIN_LINE_WIN_DEG  25.0f   /* 支线回主路转弯距目标角 ±25° 内允许中路 S2 见线提前停转（deg） */
 #define MISSION_T2_TURN_MAIN_LINE_MIN_MS   150U    /* 支线回主路转弯见线提前停转的最小驻留时长（ms），防刚起步在支线上误触发 */

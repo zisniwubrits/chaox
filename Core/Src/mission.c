@@ -82,7 +82,6 @@ static uint32_t        s_recog_retry_tick = 0U;
 
 /* 任务流程辅助变量 */
 static float           s_target_yaw          = 0.0f;
-static float           s_t2_branch_out_yaw   = 0.0f;
 static float           s_t2_branch_back_yaw  = 0.0f;
 static float           s_arc_start_yaw       = 0.0f;
 static float           s_state_start_dist_cm = 0.0f;
@@ -100,6 +99,7 @@ static uint32_t        s_merge_phase_tick    = 0U;
 static float           s_merge_seek_dist_cm  = 0.0f;
 static float           s_merge_hold_yaw      = 0.0f;
 static float           s_merge_turn_start_yaw = 0.0f;
+static uint8_t         s_merge_line_reanchored = 0U;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
 
@@ -279,6 +279,7 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_merge_seek_dist_cm  = s_state_start_dist_cm;
     s_merge_hold_yaw      = 0.0f;
     s_merge_turn_start_yaw = 0.0f;
+    s_merge_line_reanchored = 0U;
     s_narrow_cnt          = 0U;
     s_cross_rearmed       = 0U;
     Motion_ResetCurveLost();
@@ -1350,6 +1351,13 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
                 /* Phase 1：沿停稳相对朝向纯 IMU 低速前移，把后轮轴心压上主线 */
                 Motion_DriveHeadingSpeed(s_merge_hold_yaw, MISSION_T1_MERGE_PIVOT_SPEED_CMS);
 
+                /* 84° 兜底提前出弧时探头尚未压到主线：Phase 1 首次见横线时重新锚定前移起点（仅一次） */
+                if (s_merge_line_reanchored == 0U && Track_BlackCount() >= 3U)
+                {
+                    s_merge_seek_dist_cm    = Encoder_GetDistanceCm();
+                    s_merge_line_reanchored = 1U;
+                }
+
                 if ((Encoder_GetDistanceCm() - s_merge_seek_dist_cm) >= MISSION_T1_MERGE_PIVOT_ADVANCE_CM ||
                     (uint32_t)(now - s_merge_phase_tick) >= 1200U)
                 {
@@ -1658,7 +1666,6 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
             if (line_stop != 0U || Motion_TurnToHeading(s_target_yaw, now) != 0U)
             {
                 Motion_StopAll();
-                s_t2_branch_out_yaw = Motion_GetYawWrapped();
                 Track_ResetState();
                 PID_Reset();
                 Mission_EnterState(MISSION_T2_BRANCH_OUT, now);
@@ -1668,19 +1675,19 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
 
         case MISSION_T2_BRANCH_OUT:
         {
+            float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
+
             Track_ClearCrossFlag();
             if (dist >= MISSION_MAP_T2_BRANCH_CM ||
                 elapsed >= (MISSION_CM_TO_MS(MISSION_DIST_BRANCH_CM + 10.0f) * 2U))
             {
-                float dir = (s_d2 == 4U) ? 1.0f : -1.0f;
-
                 Motion_StopAll();
-                s_target_yaw = Mission_Wrap180(s_t2_branch_out_yaw - 54.0f * dir);
+                s_target_yaw = MISSION_PENT_ENTRY_YAW_DEG * dir;
                 Mission_EnterState(MISSION_T2_PENT_TURN, now);
                 break;
             }
 
-            Motion_FollowSolidWithFallbackSpeed(s_t2_branch_out_yaw, track_updated, MISSION_SPEED_ARC_CMS);
+            Motion_FollowSolidWithFallbackSpeed(90.0f * dir, track_updated, MISSION_SPEED_ARC_CMS);
             break;
         }
 
