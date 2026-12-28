@@ -2161,9 +2161,12 @@ static void Mission_RunTask4_CrossO(uint32_t now,
             }
             if (track_tick != 0U)
             {
-                float turned_deg = turn_sign * MPU6050_AngleDiff(Motion_GetYawWrapped(), s_target_yaw);
+                float   turned_deg = turn_sign * MPU6050_AngleDiff(Motion_GetYawWrapped(), s_target_yaw);
+                float   diag_err   = Mission_Fabs(MPU6050_AngleDiff(plan->diag_yaw, Motion_GetYawWrapped()));
+                uint8_t catch_hit  = (Track_IsSensorBlack(2U) != 0U ||
+                                      (diag_err <= 25.0f && Track_BlackCount() >= 1U)) ? 1U : 0U;
 
-                if (turned_deg >= MISSION_T4_DIAG_CATCH_MIN_TURN_DEG && Track_IsSensorBlack(2U) != 0U)
+                if (turned_deg >= MISSION_T4_DIAG_CATCH_MIN_TURN_DEG && catch_hit != 0U)
                 {
                     if (s_line_hit_cnt < 0xFFU)
                     {
