@@ -1853,7 +1853,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
 
             Mission_UpdateCrossRearm(track_tick);
 
-            if (dist < (MISSION_DIST_CROSS_TO_MARK3_CM * 0.65f) ||
+            if (dist < MISSION_DIST_CROSS_TO_MARK3_MIN_CM ||
                 s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();
@@ -1912,7 +1912,7 @@ static void Mission_RunTask3_RingSelect(uint32_t now,
 #else
             Mission_UpdateCrossRearm(track_tick);
 
-            if (dist < (MISSION_DIST_MARK3_TO_RING_CM * 0.45f) ||
+            if (dist < MISSION_DIST_MARK3_TO_RING_MIN_CM ||
                 s_cross_rearmed == 0U)
             {
                 Track_ClearCrossFlag();

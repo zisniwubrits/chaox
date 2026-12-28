@@ -220,7 +220,9 @@ extern "C" {
 
 /* 任务 3 & 4：十字路口 -> 3 号短横线 -> 圆环入口 -> R44.1 圆环弧 -> 过 O 斜线 -> 返程出环（新赛道实测尺寸） */
 #define MISSION_DIST_CROSS_TO_MARK3_CM     99.9f   /* 主路十字路口到 3 号短横线距离（新赛道实测） */
+#define MISSION_DIST_CROSS_TO_MARK3_MIN_CM 15.0f   /* 十字路口回中轴后检测 M3 的最小编码器门控距离（实测 M3 在 ~38.4 cm） */
 #define MISSION_DIST_MARK3_TO_RING_CM      21.0f   /* 3 号短横线到圆环入口距离（新赛道实测） */
+#define MISSION_DIST_MARK3_TO_RING_MIN_CM  3.0f    /* M3 识别后检测圆环入口的最小编码器门控距离（实测剩余 ~8.0 cm） */
 #define MISSION_T3_ENTRY_PAUSE_MS          350U    /* 圆环入口检测到后先刹停停稳时长（ms，同任务二十字路口） */
 #define MISSION_T3_ENTRY_ALIGN_CM          4.0f    /* 圆环入口停稳后再微前移对齐轴心距离（cm） */
 #define MISSION_T3_ENTRY_TURN_DEG          85.0f   /* 入环兜底目标角（deg，d3=6/8 为 +85°，d3=7/9 为 -85°） */
