@@ -718,7 +718,8 @@ static void Mission_DriveMapHeading(float target_yaw, float speed_cms, uint8_t u
 {
     uint8_t cnt = Track_BlackCount();
     uint8_t narrow = (use_light_track != 0U && Lost_Flag == 0U && cnt >= 1U && cnt <= 2U);
-    uint8_t main_line = (s_state == MISSION_T2_TO_MARK2 || s_state == MISSION_T2_TO_CROSS ||
+    uint8_t main_line = (s_state == MISSION_T1_TO_MARK1 ||
+                         s_state == MISSION_T2_TO_MARK2 || s_state == MISSION_T2_TO_CROSS ||
                          s_state == MISSION_T2_CROSS_ALIGN);
 
     if (s_main_entry != 0U)
