@@ -140,8 +140,8 @@ extern "C" {
 #define MISSION_T1_ARC_SLOW_CMS            9.0f
 #define MISSION_T1_ARC_SLOW_FF_DIFF_CMS    2.0f    /* R30 末段降速（9 cm/s）下单轮曲率前馈差速（cm/s） */
 #define MISSION_T1_ARC_SLOW_OUTER_CMS      12.0f   /* 末段丢线找线时的外轮速度（cm/s） */
-#define MISSION_T1_ARC_EXIT_YAW_DEG        78.0f   /* 故意提早出弧，保证车身停在主线左侧，随后斜切撞主线 */
-#define MISSION_T1_ARC_T_MIN_YAW_DEG       70.0f   /* 开始检测主路 T 字口的最小转角（保留 3 路压黑提前出弧） */
+#define MISSION_T1_ARC_EXIT_YAW_DEG        84.0f   /* 沿 U 型弧贴近垂直主线，满 84° 或见 T 口黑带切入 5 步闭环回中轴 */
+#define MISSION_T1_ARC_T_MIN_YAW_DEG       72.0f   /* 开始检测主路 T 字口的最小转角（保留 3 路压黑提前出弧） */
 #define MISSION_T1_ARC_T_BLACK_MIN         3U      /* T 字口单帧最少压黑路数 */
 #define MISSION_T1_ARC_T_HITS              2U      /* T 字口连续有效灰度帧数 */
 #define MISSION_MAP_T1_HORIZ_MIN_CM        4.0f    /* 水平段最小直行距离（cm），达到后允许按灰度内偏提前入弧 */
@@ -162,16 +162,15 @@ extern "C" {
 #define MISSION_ARC_SLOW_YAW_DEG           40.0f   /* R30 圆弧转角达到 ±40° 后提前降速 */
 #define MISSION_ARC_MERGE_YAW_DEG          60.0f   /* R30 圆弧转角达到 ±60° 后开启主路多路压黑检测，防 2 号水平段误触发 */
 #define MISSION_ARC_FORCE_YAW_DEG          70.0f   /* R30 圆弧转角达到 ±70° 强制进入直角弯汇入主路 */
-#define MISSION_MERGE_BRAKE_MS             90U     /* 出弧后刹停 90 ms，再原地转向斜切角 */
-#define MISSION_T1_MERGE_APPROACH_DEG      25.0f   /* 出弧后斜切指向主线的目标夹角幅值（d1=2 为 -25°，d1=3 为 +25°） */
-#define MISSION_T1_MERGE_SEEK_CMS          11.0f   /* 斜切找主线的慢速前进速度（cm/s） */
-#define MISSION_T1_MERGE_SEEK_MAX_CM       18.0f   /* 斜切找主线最大保护里程（cm） */
-#define MISSION_T1_MERGE_HIT_HITS          2U      /* 中间三路 S1/S2/S3 连续见黑确认撞上主线的帧数（ms） */
-#define MISSION_T1_MERGE_PIVOT_SPEED_CMS   10.0f   /* 撞线后轴心前移对齐主线的低速直行速度（cm/s） */
-#define MISSION_T1_MERGE_PIVOT_ADVANCE_CM  2.0f    /* 撞线后沿斜切角前移对齐后轮轴心的编码器读数里程（cm） */
-#define MISSION_T1_MERGE_ALIGN_LINE_MIN_MS 120U    /* 轴心对齐后回正 0° 允许 S2 见黑停转的最小实际转动时长（ms） */
-#define MISSION_T1_MERGE_ALIGN_LINE_WIN_DEG 14.0f  /* 回正 0° 允许 S2 见黑提前停转的航向窗口（deg） */
-#define MISSION_T1_MERGE_ALIGN_TIMEOUT_MS  1000U   /* 回正 0° 单相最大转动超时兜底（ms） */
+#define MISSION_T1_MERGE_SETTLE_MS         320U    /* Phase 0：见 T 口/出弧后刹停停稳时长（ms） */
+#define MISSION_T1_MERGE_PIVOT_SPEED_CMS   10.0f   /* Phase 1：锁相对朝向纯 IMU 前移对齐轮轴的低速直行速度（cm/s） */
+#define MISSION_T1_MERGE_PIVOT_ADVANCE_CM  4.2f    /* Phase 1：沿停稳朝向前移对齐后轮轴心的编码器读数里程（cm，对应实际约 9 cm） */
+#define MISSION_T1_MERGE_SHORT_BRAKE_MS    60U     /* Phase 2：轴心对齐后短刹停稳时长（ms） */
+#define MISSION_T1_MERGE_FALLBACK_EXTRA_DEG 18.0f  /* Phase 3：原地回正宽兜底角增量（deg，防未压线时提前截停） */
+#define MISSION_T1_MERGE_SAFE_AVOID_DEG    38.0f   /* Phase 3：安全避让窗最小已转角（deg，转满后才允许 S2 见黑即停） */
+#define MISSION_T1_MERGE_ALIGN_TIMEOUT_MS  1800U   /* Phase 3：原地回正单相最大转动超时兜底（ms） */
+#define MISSION_T2_SOFT_TAKEOVER_MS        160U    /* 转完切入 T2_TO_MARK2 后慢速软接管灰度循迹时长（ms） */
+#define MISSION_T2_SOFT_TAKEOVER_SPEED_CMS 10.0f   /* 转完切入 T2_TO_MARK2 软接管期慢速（cm/s） */
 #define MISSION_ARC_MERGE_ALIGN_MS         0U      /* 圆弧 T 口检测到后不再继续前移，立刻原地转回 0° 汇入主线 */
 #define MISSION_ARC_MERGE_TARGET_DEG       12.0f   /* 交界处汇入主线的加角目标（d1=2 左转至 +12°，d1=3 右转至 -12°） */
 #define MISSION_DIST_REJOIN_TO_MARK2_MIN_CM 3.5f   /* 斜切撞线汇入主路后到 2 号短横线最小门控距离（过滤斜压主线误判） */

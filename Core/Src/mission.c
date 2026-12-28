@@ -98,6 +98,8 @@ static uint16_t        s_diag_black_cnt      = 0U;
 static uint8_t         s_merge_phase         = 0U;
 static uint32_t        s_merge_phase_tick    = 0U;
 static float           s_merge_seek_dist_cm  = 0.0f;
+static float           s_merge_hold_yaw      = 0.0f;
+static float           s_merge_turn_start_yaw = 0.0f;
 static uint16_t        s_narrow_cnt          = 0U;
 static uint8_t         s_cross_rearmed       = 0U;
 
@@ -267,10 +269,17 @@ static void Mission_EnterState(Mission_State_t next_state, uint32_t now)
     s_merge_phase         = 0U;
     s_merge_phase_tick    = now;
     s_merge_seek_dist_cm  = s_state_start_dist_cm;
+    s_merge_hold_yaw      = 0.0f;
+    s_merge_turn_start_yaw = 0.0f;
     s_narrow_cnt          = 0U;
     s_cross_rearmed       = 0U;
     Motion_ResetCurveLost();
     Motion_ResetSpeedPid();
+    if (next_state == MISSION_T2_TO_MARK2)
+    {
+        Track_ResetState();
+        PID_Reset();
+    }
     if (next_state == MISSION_T2_TURN_BRANCH ||
         next_state == MISSION_T2_PENT_TURN ||
         next_state == MISSION_T2_TURN_BACK_BRANCH ||
@@ -1139,25 +1148,18 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
         case MISSION_T1_MERGE_MAIN:
         {
-            int8_t dir          = (s_d1 == 2U) ? -1 : 1;
-            float  approach_yaw = (float)dir * MISSION_T1_MERGE_APPROACH_DEG;
+            int8_t dir = (s_d1 == 2U) ? -1 : 1;
 
             Track_ClearCrossFlag();
 
             if (s_merge_phase == 0U)
             {
-                /* Phase 0：先刹停，再原地转向斜切角（d1==2 为 -25°，d1==3 为 +25°） */
-                if (elapsed < MISSION_MERGE_BRAKE_MS)
+                /* Phase 0：见 T 口/出弧后立即刹停停稳，停稳瞬间锁相对朝向并重置前移起点 */
+                Motion_StopAll();
+                if (elapsed >= MISSION_T1_MERGE_SETTLE_MS)
                 {
-                    Motion_StopAll();
-                    Motion_ResetTurn(now);
-                    break;
-                }
-
-                if (Motion_TurnToHeading(approach_yaw, now) != 0U)
-                {
+                    s_merge_hold_yaw     = Motion_GetYawWrapped();
                     s_merge_seek_dist_cm = Encoder_GetDistanceCm();
-                    s_line_hit_cnt       = 0U;
                     s_merge_phase        = 1U;
                     s_merge_phase_tick   = now;
                 }
@@ -1166,82 +1168,45 @@ static void Mission_RunTask1_GapAndArc(uint32_t now,
 
             if (s_merge_phase == 1U)
             {
-                /* Phase 1：沿斜切角慢速找主线，中间三路 S1/S2/S3 连续压黑确认撞线后进入轴心前移 */
-                Motion_DriveHeadingSpeed(approach_yaw, MISSION_T1_MERGE_SEEK_CMS);
+                /* Phase 1：沿停稳相对朝向纯 IMU 低速前移，把后轮轴心压上主线 */
+                Motion_DriveHeadingSpeed(s_merge_hold_yaw, MISSION_T1_MERGE_PIVOT_SPEED_CMS);
 
-                if (track_tick != 0U)
-                {
-                    uint8_t center_hit = (Track_IsSensorBlackFiltered(1U) != 0U ||
-                                          Track_IsSensorBlackFiltered(2U) != 0U ||
-                                          Track_IsSensorBlackFiltered(3U) != 0U) ? 1U : 0U;
-                    if (center_hit != 0U)
-                    {
-                        if (s_line_hit_cnt < 0xFFU)
-                        {
-                            s_line_hit_cnt++;
-                        }
-                    }
-                    else
-                    {
-                        s_line_hit_cnt = 0U;
-                    }
-                }
-
-                if (s_line_hit_cnt >= MISSION_T1_MERGE_HIT_HITS)
-                {
-                    s_merge_seek_dist_cm = Encoder_GetDistanceCm();
-                    s_merge_phase        = 2U;
-                    s_merge_phase_tick   = now;
-                    break;
-                }
-
-                if ((Encoder_GetDistanceCm() - s_merge_seek_dist_cm) >= MISSION_T1_MERGE_SEEK_MAX_CM ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 2500U)
+                if ((Encoder_GetDistanceCm() - s_merge_seek_dist_cm) >= MISSION_T1_MERGE_PIVOT_ADVANCE_CM ||
+                    (uint32_t)(now - s_merge_phase_tick) >= 1200U)
                 {
                     Motion_StopAll();
-                    s_merge_phase      = 3U;
+                    s_merge_phase      = 2U;
                     s_merge_phase_tick = now;
-                    Motion_ResetTurn(now + MISSION_MERGE_BRAKE_MS);
                 }
                 break;
             }
 
             if (s_merge_phase == 2U)
             {
-                /* Phase 2：撞线后沿斜切角低速前移，将后轮轴心对准主线再原地回正 */
-                Motion_DriveHeadingSpeed(approach_yaw, MISSION_T1_MERGE_PIVOT_SPEED_CMS);
-
-                if ((Encoder_GetDistanceCm() - s_merge_seek_dist_cm) >= MISSION_T1_MERGE_PIVOT_ADVANCE_CM ||
-                    (uint32_t)(now - s_merge_phase_tick) >= 800U)
+                /* Phase 2：轴心到位后短刹停稳，记录转向起始角并切入低速原地回正 */
+                Motion_StopAll();
+                if ((uint32_t)(now - s_merge_phase_tick) >= MISSION_T1_MERGE_SHORT_BRAKE_MS)
                 {
-                    Motion_StopAll();
-                    s_merge_phase      = 3U;
-                    s_merge_phase_tick = now;
-                    Motion_ResetTurn(now + MISSION_MERGE_BRAKE_MS);
+                    s_merge_turn_start_yaw = Motion_GetYawWrapped();
+                    s_merge_phase          = 3U;
+                    s_merge_phase_tick     = now;
+                    Motion_ResetTurn(now);
                 }
                 break;
             }
 
-            /* Phase 3：慢速原地回正到 0°（进入窗口后 S2 见黑即停，否则由转向到位或超时兜底） */
+            /* Phase 3：低速原地转 + 38° 安全避让窗 + S2 见黑即停 + 宽兜底角 */
             {
-                uint32_t phase_elapsed = (uint32_t)(now - s_merge_phase_tick);
-                uint32_t turn_elapsed;
-                uint8_t  line_stop;
-
-                if (phase_elapsed < MISSION_MERGE_BRAKE_MS)
-                {
-                    Motion_StopAll();
-                    break;
-                }
-
-                turn_elapsed = phase_elapsed - MISSION_MERGE_BRAKE_MS;
-                line_stop = (turn_elapsed >= MISSION_T1_MERGE_ALIGN_LINE_MIN_MS &&
-                             Mission_Fabs(MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped())) <= MISSION_T1_MERGE_ALIGN_LINE_WIN_DEG &&
-                             Track_IsSensorBlackFiltered(2U) != 0U) ? 1U : 0U;
+                float    fallback_target_yaw = -(float)dir * MISSION_T1_MERGE_FALLBACK_EXTRA_DEG;
+                float    turned_deg          = Mission_Fabs(MPU6050_AngleDiff(Motion_GetYawWrapped(),
+                                                                              s_merge_turn_start_yaw));
+                uint32_t turn_elapsed        = (uint32_t)(now - s_merge_phase_tick);
+                uint8_t  line_stop           = (turned_deg >= MISSION_T1_MERGE_SAFE_AVOID_DEG &&
+                                                Track_IsSensorBlackFiltered(2U) != 0U) ? 1U : 0U;
 
                 if (line_stop != 0U ||
                     turn_elapsed >= MISSION_T1_MERGE_ALIGN_TIMEOUT_MS ||
-                    Motion_TurnToHeadingCore(0.0f, MISSION_MERGE_TURN_PWM, now) != 0U)
+                    Motion_TurnToHeadingCore(fallback_target_yaw, MISSION_MERGE_TURN_PWM, now) != 0U)
                 {
                     Motion_StopAll();
                     Track_ResetState();
@@ -1401,8 +1366,8 @@ static void Mission_RunTask2_Pentagon(uint32_t now,
         {
             float   yaw_err   = Mission_Fabs(MPU6050_AngleDiff(0.0f, Motion_GetYawWrapped()));
             uint8_t mark2_hit = 0U;
-            float   spd       = (elapsed < MISSION_SOFT_TAKEOVER_MS)
-                                ? MISSION_SPEED_ARC_SLOW_CMS : MISSION_SPEED_STRAIGHT_CMS;
+            float   spd       = (elapsed < MISSION_T2_SOFT_TAKEOVER_MS)
+                                ? MISSION_T2_SOFT_TAKEOVER_SPEED_CMS : MISSION_SPEED_STRAIGHT_CMS;
 
             if (dist < MISSION_DIST_REJOIN_TO_MARK2_MIN_CM ||
                 yaw_err > MISSION_MARK2_YAW_GATE_DEG)
